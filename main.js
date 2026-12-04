@@ -83,9 +83,28 @@ async function listPlaces(project) {
   return {folders, more: false};
 }
 
+async function hasProjectMarker(project) {
+  try {
+    const entries = await project.list({dir: ""}) ?? [];
+    return entries.some((e) => e.name === ".git" || e.name === ".obsidian");
+  } catch {
+    return false;
+  }
+}
+
 export function onLoad({mardo, settings}) {
-  let hidden = false, follow = true, globalSort = "name";
-  const views = new Map(); // winId → {winId, docId, root, title, current, open, rows, sort, naming, pick, notice, shown}
+  let userOpen = null, lastOpenSetting = settings.open, follow = true, globalSort = "name";
+  const views = new Map(); // winId → {winId, docId, root, title, current, open, rows, sort, naming, pick, notice, shown, folderPinned, isProject}
+
+  function isVisible(v) {
+    if (!v || !v.rows) return false;
+    if (v.folderPinned) return true;
+    if (userOpen === true) return true;
+    if (userOpen === false) return false;
+    if (settings.open === "Always") return true;
+    if (settings.open === "In Git or Obsidian projects") return Boolean(v.isProject);
+    return false;
+  }
 
   const viewFor = (winId, itemId) => {
     if (winId && views.has(winId)) return views.get(winId);
@@ -104,6 +123,7 @@ export function onLoad({mardo, settings}) {
   async function rebuild(v, expandAll = false) {
     const project = mardo.project({root: v.root});
     if (!project) { v.rows = null; return; }
+    if (v.isProject === null) v.isProject = await hasProjectMarker(project);
     const openSet = new Set(v.open), listed = new Map(), queue = [""];
     let room = ROOM, full = false, more = false;
     for (let i = 0; i < queue.length; i++) {
@@ -123,9 +143,28 @@ export function onLoad({mardo, settings}) {
     v.rows = rows;
     v.open = queue.slice(1).filter((f) => listed.has(f));
     v.title = nameOf(v.root + "/") || "/";
-    const info = mardo.editorInfo({editor: v.docId});
-    if (info?.path && info.root === v.root) v.current = relPath(info);
+    if (v.docId) {
+      const info = mardo.editorInfo({editor: v.docId});
+      if (info?.path && info.root === v.root) v.current = relPath(info);
+    }
     if (more) v.notice = `Opened ${v.open.length} folders; the rest are closed`;
+  }
+
+  async function attachFolder(winId, root, pinOpen) {
+    if (!winId || !root) return;
+    let v = views.get(winId);
+    if (!v || v.root !== root) {
+      v = {
+        winId, docId: v?.docId ?? null, root, title: nameOf(root + "/") || "/",
+        current: "", open: [], rows: null, sort: globalSort,
+        naming: null, pick: null, notice: null, shown: 0, undo: [], redo: [],
+        folderPinned: Boolean(pinOpen), isProject: null,
+      };
+      views.set(winId, v);
+    } else if (pinOpen) {
+      v.folderPinned = true;
+    }
+    await rebuild(v);
   }
 
   async function attachEditor(editorId) {
@@ -137,6 +176,7 @@ export function onLoad({mardo, settings}) {
         winId: info.window, docId: editorId, root: info.root, title: nameOf(info.root + "/") || "/",
         current: relPath(info), open: [], rows: null, sort: globalSort,
         naming: null, pick: null, notice: null, shown: 0, undo: [], redo: [],
+        folderPinned: false, isProject: null,
       };
       views.set(info.window, v);
       if (follow) revealDoc(v);
@@ -253,26 +293,47 @@ export function onLoad({mardo, settings}) {
   }
 
   async function syncInitial() {
-    for (const editorId of mardo.appInfo().editors) await attachEditor(editorId);
+    const savedOpen = await mardo.storage({mode: "read", key: "open"});
+    if (typeof savedOpen === "boolean") userOpen = savedOpen;
+    const app = mardo.appInfo();
+    for (const winId of app.windows) {
+      const winInfo = mardo.windowInfo({window: winId});
+      if (winInfo?.root) await attachFolder(winId, winInfo.root, true);
+    }
+    for (const editorId of app.editors) await attachEditor(editorId);
   }
-  syncInitial();
 
   return {
     on: {
+      async ready() { await syncInitial(); },
+      async openFolder({root, window}) { await attachFolder(window, root, true); },
+      async settings() {
+        if (settings.open !== lastOpenSetting) {
+          lastOpenSetting = settings.open;
+          userOpen = null;
+          await mardo.storage({mode: "delete", key: "open"});
+        }
+        for (const v of views.values()) {
+          if (!v.rows) await rebuild(v);
+        }
+      },
       async editorLoaded({editor}) { await attachEditor(editor); },
       async editorChanged({editor}) {
         const info = mardo.editorInfo({editor});
         if (!info) return;
-        if (!info.path || !info.root) { views.delete(info.window); return; }
-        const v = views.get(info.window);
-        if (!v || v.root !== info.root) { await attachEditor(editor); return; }
-        if (info.focused || v.docId === editor) {
-          v.docId = editor;
+        const existing = views.get(info.window);
+        if (!info.path || !info.root) {
+          if (existing && !existing.folderPinned) views.delete(info.window);
+          return;
+        }
+        if (!existing || existing.root !== info.root) { await attachEditor(editor); return; }
+        if (info.focused || existing.docId === editor || existing.docId === null) {
+          existing.docId = editor;
           const next = relPath(info);
-          if (v.current !== next) {
-            v.current = next;
-            if (follow) revealDoc(v);
-            await rebuild(v);
+          if (existing.current !== next) {
+            existing.current = next;
+            if (follow) revealDoc(existing);
+            await rebuild(existing);
           }
         }
       },
@@ -281,25 +342,37 @@ export function onLoad({mardo, settings}) {
         if (!v || v.docId !== editor) return;
         const winInfo = mardo.windowInfo({window});
         const remaining = winInfo?.editors?.find((x) => x !== editor && mardo.editorInfo({editor: x})?.root);
-        if (!remaining) views.delete(window);
-        else attachEditor(remaining);
+        if (remaining) { attachEditor(remaining); return; }
+        if (v.folderPinned) { v.docId = null; v.current = ""; return; }
+        views.delete(window);
+      },
+      windowClosed({window}) {
+        views.delete(window);
       },
       async files({root, paths}) {
         for (const v of views.values()) {
           if (v.root !== root || !v.rows) continue;
           const showing = new Set(["", ...v.open]);
           if (paths.some((p) => showing.has(parent(p)))) await rebuild(v);
-          else {
+          else if (v.docId) {
             const info = mardo.editorInfo({editor: v.docId});
             if (info?.path && info.root === root) v.current = relPath(info);
           }
         }
       },
       async command({command, window}) {
-        if (command === "explorer") { hidden = !hidden; return; }
         const v = viewFor(window, null);
+        if (command === "explorer") {
+          const nextOpen = !isVisible(v);
+          userOpen = nextOpen;
+          if (v && !nextOpen) v.folderPinned = false;
+          await mardo.storage({mode: "write", key: "open", value: nextOpen});
+          if (nextOpen && v && !v.rows) await rebuild(v);
+          return;
+        }
         if (!v || !v.rows) return;
-        hidden = false;
+        userOpen = true;
+        await mardo.storage({mode: "write", key: "open", value: true});
         v.notice = null;
         const project = mardo.project({root: v.root});
         if (!project) return;
@@ -485,7 +558,7 @@ export function onLoad({mardo, settings}) {
       const items = [];
       for (const v of views.values()) {
         if (!mardo.windowInfo({window: v.winId})) continue;
-        if (v.rows && !hidden) {
+        if (isVisible(v)) {
           items.push({
             id: `explorer-${v.winId}`,
             kind: "html",

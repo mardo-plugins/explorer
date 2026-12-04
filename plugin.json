@@ -5,6 +5,7 @@
   "version": "0.9.0",
   "main": "main.js",
   "scope": "app",
+  "folders": true,
   "description": "Your project's files as a sidebar tree: create, rename, move, duplicate, sort, undo/redo, and trash notes and folders.",
   "permissions": ["files", "files:write"],
   "commands": [
@@ -13,6 +14,7 @@
     {"id": "new-note", "title": "New Note"}
   ],
   "settings": [
+    {"id": "open", "title": "Open sidebar", "type": "choice", "choices": ["Only when I open it", "In Git or Obsidian projects", "Always"], "default": "Only when I open it"},
     {"id": "side", "title": "Sidebar position", "type": "choice", "choices": ["Left", "Right"], "default": "Left"},
     {"id": "confirm", "title": "Ask before moving files to the Trash", "type": "boolean", "default": true},
     {"id": "where", "title": "New notes go in", "type": "choice", "choices": ["The project's top folder", "The document's folder"], "default": "The project's top folder"}
