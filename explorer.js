@@ -72,6 +72,25 @@ let drawing = false;
 let scheduled = false;
 
 const data = () => item.data;
+const navMode = () => data().navigation ?? "Live preview (Apple Notes)";
+let previewTimer = null;
+function cancelPreview() {
+  if (previewTimer !== null) { clearTimeout(previewTimer); previewTimer = null; }
+}
+function openFile(path, focusEditor) {
+  cancelPreview();
+  send({open: path, focusEditor: Boolean(focusEditor)});
+}
+function schedulePreview(path) {
+  cancelPreview();
+  if (!path || isFolder(path) || !MARKDOWN.test(path)) return;
+  previewTimer = setTimeout(() => {
+    previewTimer = null;
+    if (cursor === path && data().current !== path) {
+      send({open: path, focusEditor: false});
+    }
+  }, 45);
+}
 const isFolder = (path) => path.endsWith("/");
 const parent = (path) => path.replace(/[^/]+\/?$/, "");
 const fullName = (path) => path.slice(parent(path).length).replace(/\/$/, "");
@@ -204,7 +223,7 @@ function fresh() {
     }
   }
   if (naming && !there.has(naming.path)) naming = null;
-  if (data().shown !== shown) { shown = data().shown; show(rows.indexOf(data().current)); }
+  if (data().shown !== shown) { shown = data().shown; if (!previewTimer) show(rows.indexOf(data().current)); }
   draw();
 }
 
@@ -264,7 +283,7 @@ function rowMenu(path, x, y) {
   ], x, y);
   const folder = !path ? "" : isFolder(path) ? path : null;
   openMenu([
-    folder === null && ["Open", () => openFileLink(path)],
+    folder === null && ["Open", () => openFile(path, true)],
     folder !== null && ["New note", () => send({make: "note", in: folder})],
     folder !== null && ["New folder", () => send({make: "folder", in: folder})],
     path && ["-"],
@@ -326,9 +345,27 @@ list.addEventListener("click", (e) => {
     chosen.clear();
     chosen.add(path);
     anchor = cursor = path;
-    if (isFolder(path)) { explorer.focus(); send({toggle: path}); }   // a file is a link: Mardo opens it
+    if (isFolder(path)) {
+      cancelPreview();
+      explorer.focus();
+      send({toggle: path});
+    } else {
+      e.preventDefault();
+      if (navMode() === "Focus editor on click (Obsidian)") {
+        openFile(path, true);
+      } else {
+        explorer.focus();
+        openFile(path, false);
+      }
+    }
   }
   draw();
+});
+list.addEventListener("dblclick", (e) => {
+  const path = pathAt(e);
+  if (!path || naming || isFolder(path)) return;
+  e.preventDefault();
+  openFile(path, true);
 });
 list.addEventListener("contextmenu", (e) => { e.preventDefault(); rowMenu(pathAt(e), e.clientX, e.clientY); });
 explorer.addEventListener("click", (e) => { if (!menu.contains(e.target)) closeMenu(); });
@@ -375,22 +412,28 @@ explorer.addEventListener("keydown", (e) => {
   const {rows, open} = data();
   const at = rows.indexOf(cursor ?? data().current);
   const entry = typeof rows[at] === "string" ? rows[at] : null;
-  const move = (to) => {
+  const move = (to, fromArrows = false) => {
     if (to < 0 || to >= rows.length || typeof rows[to] !== "string") return;
     cursor = anchor = rows[to];
     chosen.clear();
     chosen.add(cursor);
     show(to);
     draw();
+    if (fromArrows && navMode() === "Live preview (Apple Notes)" && !isFolder(cursor) && MARKDOWN.test(cursor)) {
+      schedulePreview(cursor);
+    } else {
+      cancelPreview();
+    }
   };
-  if (e.key === "Escape") { closeMenu(); if (!ask.hidden) { ask.hidden = true; explorer.focus(); } chosen.clear(); draw(); }
-  else if (e.key === "ArrowDown") move(at + 1);
-  else if (e.key === "ArrowUp") move(at - 1);
+  if (e.key === "Escape") { cancelPreview(); closeMenu(); if (!ask.hidden) { ask.hidden = true; explorer.focus(); } chosen.clear(); draw(); }
+  else if (e.key === "ArrowDown") move(at < 0 ? 0 : at + 1, true);
+  else if (e.key === "ArrowUp") move(at < 0 ? rows.length - 1 : at - 1, true);
   else if (e.key === "ArrowRight" && entry && isFolder(entry) && !open.includes(entry)) send({toggle: entry});
+  else if (e.key === "ArrowRight" && entry && isFolder(entry) && open.includes(entry) && typeof rows[at + 1] === "string" && rows[at + 1].startsWith(entry)) move(at + 1, true);
   else if (e.key === "ArrowLeft" && entry && isFolder(entry) && open.includes(entry)) send({toggle: entry});
-  else if (e.key === "ArrowLeft" && entry) move(rows.indexOf(parent(entry)));
+  else if (e.key === "ArrowLeft" && entry) move(rows.indexOf(parent(entry)), false);
   else if (e.key === "Enter" && entry && isFolder(entry)) send({toggle: entry});
-  else if (e.key === "Enter" && entry) openFileLink(entry);
+  else if (e.key === "Enter" && entry) openFile(entry, true);
   else if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "z") {
     closeMenu();
     ask.hidden = true;

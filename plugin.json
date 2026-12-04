@@ -15,6 +15,7 @@
   ],
   "settings": [
     {"id": "open", "title": "Open sidebar", "type": "choice", "choices": ["Only when I open it", "In Git or Obsidian projects", "Always"], "default": "Only when I open it"},
+    {"id": "navigation", "title": "Sidebar navigation", "type": "choice", "choices": ["Live preview (Apple Notes)", "Select then Enter (VS Code)", "Focus editor on click (Obsidian)"], "default": "Live preview (Apple Notes)"},
     {"id": "side", "title": "Sidebar position", "type": "choice", "choices": ["Left", "Right"], "default": "Left"},
     {"id": "confirm", "title": "Ask before moving files to the Trash", "type": "boolean", "default": true},
     {"id": "where", "title": "New notes go in", "type": "choice", "choices": ["The project's top folder", "The document's folder"], "default": "The project's top folder"}

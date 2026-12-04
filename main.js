@@ -434,6 +434,15 @@ export function onLoad({mardo, settings}) {
         if (!project) return;
         v.notice = null;
 
+        if (typeof data.open === "string") {
+          await mardo.openFile({
+            root: v.root,
+            path: data.open,
+            window: v.winId,
+            focus: Boolean(data.focusEditor),
+          });
+          return;
+        }
         if (typeof data.toggle === "string") {
           const folder = data.toggle, at = v.rows.indexOf(folder);
           if (at < 0) return;
@@ -566,7 +575,7 @@ export function onLoad({mardo, settings}) {
             html: PAGE,
             data: {
               title: v.title, rows: v.rows, open: v.open, current: v.current, sort: v.sort,
-              follow, confirm: settings.confirm,
+              follow, confirm: settings.confirm, navigation: settings.navigation,
               naming: v.naming?.path ?? null, shown: v.shown, notice: v.notice,
             },
           });

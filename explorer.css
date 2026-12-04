@@ -243,7 +243,7 @@ mardo-item[item^="explorer"] {
   opacity: 0.95;
 }
 
-.explorer:focus .row.cursor {
+.explorer:focus-within .row.cursor {
   background: color-mix(in srgb, var(--mardo-text) 8%, transparent);
 }
 
@@ -251,7 +251,7 @@ mardo-item[item^="explorer"] {
   background: color-mix(in srgb, var(--mardo-text) 10%, transparent);
 }
 
-.explorer:focus .row.chosen {
+.explorer:focus-within .row.chosen {
   background: color-mix(in srgb, var(--mardo-accent) 16%, transparent);
 }
 
