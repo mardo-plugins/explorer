@@ -1,0 +1,397 @@
+/* File Explorer — refined native-Mac sidebar styling. Rows stay 26px high for virtualized layout. */
+mardo-item[item^="explorer"] {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+}
+
+.explorer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  outline: none;
+  font: 12.5px/26px var(--mardo-font);
+  color: var(--mardo-text);
+  background: var(--mardo-panel);
+  -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.explorer button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+/* Header: compact action bar on top, Finder-style section title directly above the tree. */
+.explorer header {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.explorer .tools {
+  order: 1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--mardo-border);
+}
+
+.explorer .tools .sort {
+  margin-left: auto;
+}
+
+.explorer .tools button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  color: var(--mardo-muted);
+  transition: background 80ms ease;
+}
+
+.explorer .tools button:hover {
+  color: var(--mardo-text);
+  background: color-mix(in srgb, var(--mardo-text) 7%, transparent);
+}
+
+.explorer .tools button:active {
+  background: color-mix(in srgb, var(--mardo-text) 12%, transparent);
+}
+
+.explorer .tools button.on {
+  color: var(--mardo-accent);
+  background: color-mix(in srgb, var(--mardo-accent) 12%, transparent);
+}
+
+.explorer .tools button.on:hover {
+  background: color-mix(in srgb, var(--mardo-accent) 18%, transparent);
+}
+
+.explorer header > span {
+  order: 2;
+  display: block;
+  padding: 10px 12px 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 15px;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+  color: var(--mardo-muted);
+  opacity: 0.85;
+}
+
+/* Notice banner */
+.explorer .notice {
+  flex: none;
+  margin: 4px 8px 4px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--mardo-muted);
+  background: color-mix(in srgb, var(--mardo-text) 6%, transparent);
+  border: 1px solid var(--mardo-border);
+}
+
+/* Scrollable virtualized tree */
+.explorer .list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 2px 0 12px;
+  box-sizing: border-box;
+}
+
+.explorer .list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.explorer .list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.explorer .list::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 3px;
+}
+
+.explorer .list:hover::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--mardo-text) 16%, transparent);
+}
+
+.explorer .list::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--mardo-text) 28%, transparent);
+}
+
+.explorer .list.drop {
+  box-shadow: inset 0 0 0 1.5px var(--mardo-accent);
+  background: color-mix(in srgb, var(--mardo-accent) 6%, transparent);
+}
+
+.explorer .rows {
+  position: relative;
+}
+
+/* Individual rows */
+.explorer .row {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 26px;
+  box-sizing: border-box;
+  padding-right: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 6px;
+  color: inherit;
+  text-decoration: none;
+  cursor: default;
+  transition: background 80ms ease;
+}
+
+.explorer .row .guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: color-mix(in srgb, var(--mardo-border) 85%, transparent);
+  pointer-events: none;
+}
+
+.explorer .row .chev {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  margin-left: -16px;
+  margin-right: -2px;
+  color: var(--mardo-muted);
+  opacity: 0.7;
+  transition: transform 120ms ease, opacity 100ms ease;
+}
+
+.explorer .folder:hover .chev {
+  opacity: 1;
+}
+
+.explorer .folder.open .chev {
+  transform: rotate(90deg);
+}
+
+.explorer .row .glyph {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--mardo-muted);
+  opacity: 0.72;
+  transition: color 100ms ease, opacity 100ms ease;
+}
+
+.explorer .row.folder .glyph {
+  opacity: 0.85;
+}
+
+.explorer .row.folder > span {
+  font-weight: 500;
+}
+
+.explorer .row > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.explorer .row small {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font: 600 8.5px/13px var(--mardo-mono, var(--mardo-font));
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--mardo-muted);
+  background: color-mix(in srgb, var(--mardo-text) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--mardo-border) 85%, transparent);
+}
+
+/* Native-Mac hover / selection / active document states */
+.explorer .row:hover {
+  background: color-mix(in srgb, var(--mardo-text) 5.5%, transparent);
+}
+
+.explorer .row:hover .glyph {
+  opacity: 0.95;
+}
+
+.explorer:focus .row.cursor {
+  background: color-mix(in srgb, var(--mardo-text) 8%, transparent);
+}
+
+.explorer .row.chosen {
+  background: color-mix(in srgb, var(--mardo-text) 10%, transparent);
+}
+
+.explorer:focus .row.chosen {
+  background: color-mix(in srgb, var(--mardo-accent) 16%, transparent);
+}
+
+.explorer .row.current {
+  color: var(--mardo-accent);
+  font-weight: 550;
+  background: color-mix(in srgb, var(--mardo-accent) 12%, transparent);
+}
+
+.explorer .row.current .glyph {
+  color: var(--mardo-accent);
+  opacity: 0.95;
+}
+
+.explorer .row.current:hover {
+  background: color-mix(in srgb, var(--mardo-accent) 15%, transparent);
+}
+
+.explorer .row.drop {
+  background: color-mix(in srgb, var(--mardo-accent) 14%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--mardo-accent);
+}
+
+.explorer .note {
+  color: var(--mardo-muted);
+  font-style: italic;
+  font-size: 11.5px;
+}
+
+/* Inline rename field */
+.explorer .row input {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  padding: 0 5px;
+  margin-left: -4px;
+  border-radius: 4px;
+  font: inherit;
+  line-height: 18px;
+  color: var(--mardo-text);
+  background: var(--mardo-background);
+  border: 1px solid var(--mardo-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--mardo-accent) 20%, transparent);
+  outline: none;
+}
+
+/* Context & sort popover menu */
+.explorer .menu {
+  position: absolute;
+  z-index: 3;
+  min-width: 184px;
+  max-width: calc(100% - 12px);
+  padding: 4px;
+  border-radius: 8px;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--mardo-panel) 92%, var(--mardo-background));
+  border: 1px solid var(--mardo-border);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34), 0 2px 6px rgba(0, 0, 0, 0.16);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+
+.explorer .menu button {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0 10px 0 24px;
+  border-radius: 5px;
+  line-height: 24px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background 70ms ease, color 70ms ease;
+}
+
+.explorer .menu button:hover {
+  background: color-mix(in srgb, var(--mardo-accent) 18%, transparent);
+  color: var(--mardo-text);
+}
+
+.explorer .menu button.marked::before {
+  content: "✓";
+  position: absolute;
+  left: 8px;
+  color: var(--mardo-accent);
+  font-weight: 600;
+}
+
+.explorer .menu hr {
+  height: 1px;
+  margin: 4px 6px;
+  border: 0;
+  background: var(--mardo-border);
+}
+
+/* Delete confirmation footer */
+.explorer .ask {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 10px 10px 11px;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--mardo-background) 70%, var(--mardo-panel));
+  border-top: 1px solid var(--mardo-border);
+}
+
+.explorer .ask p {
+  flex: 1 0 100%;
+  margin: 0 0 2px;
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}
+
+.explorer .ask button {
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 24px;
+  background: color-mix(in srgb, var(--mardo-text) 7%, transparent);
+  border: 1px solid var(--mardo-border);
+}
+
+.explorer .ask button:hover {
+  background: color-mix(in srgb, var(--mardo-text) 12%, transparent);
+}
+
+.explorer .ask button.danger {
+  color: #ffffff;
+  background: var(--mardo-error);
+  border-color: transparent;
+}
+
+.explorer .ask button.danger:hover {
+  filter: brightness(1.08);
+}
+
+.explorer [hidden] {
+  display: none;
+}

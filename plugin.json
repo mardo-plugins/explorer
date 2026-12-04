@@ -1,0 +1,20 @@
+{
+  "api": 1,
+  "id": "mardo.explorer",
+  "name": "File Explorer",
+  "version": "0.9.0",
+  "main": "main.js",
+  "scope": "app",
+  "description": "Your project's files as a sidebar tree: create, rename, move, duplicate, sort, undo/redo, and trash notes and folders.",
+  "permissions": ["files", "files:write"],
+  "commands": [
+    {"id": "explorer", "title": "Show or Hide File Explorer", "key": "cmd-ctrl-alt-e"},
+    {"id": "reveal", "title": "Reveal This File in the Explorer"},
+    {"id": "new-note", "title": "New Note"}
+  ],
+  "settings": [
+    {"id": "side", "title": "Sidebar position", "type": "choice", "choices": ["Left", "Right"], "default": "Left"},
+    {"id": "confirm", "title": "Ask before moving files to the Trash", "type": "boolean", "default": true},
+    {"id": "where", "title": "New notes go in", "type": "choice", "choices": ["The project's top folder", "The document's folder"], "default": "The project's top folder"}
+  ]
+}
