@@ -435,12 +435,17 @@ export function onLoad({mardo, settings}) {
         v.notice = null;
 
         if (typeof data.open === "string") {
-          await mardo.openFile({
+          const edId = await mardo.openFile({
             root: v.root,
             path: data.open,
             window: v.winId,
             focus: Boolean(data.focusEditor),
           });
+          if (edId) {
+            v.docId = edId;
+            const info = mardo.editorInfo({editor: edId});
+            if (info?.path && info.root === v.root) v.current = relPath(info);
+          }
           return;
         }
         if (typeof data.toggle === "string") {

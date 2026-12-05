@@ -107,15 +107,6 @@ function link(path) {
   while (same < from.length && same < to.length - 1 && from[same] === to[same]) same++;
   return "../".repeat(from.length - same) + to.slice(same).map(encodeURIComponent).join("/");
 }
-// Open a file through the same relative-link path as clicking a row.
-function openFileLink(path) {
-  const existing = [...box.children].find((n) => n.dataset.path === path && n.tagName === "A");
-  if (existing) { existing.click(); return; }
-  const a = make("a", {href: link(path), hidden: true});
-  explorer.append(a);
-  a.click();
-  a.remove();
-}
 // What an action applies to: the rows chosen if this one is among them, or this one.
 const targets = (path) => (chosen.has(path) ? [...chosen] : [path]);
 
@@ -183,11 +174,13 @@ function draw() {
   const last = Math.min(rows.length, Math.ceil((list.scrollTop + list.clientHeight) / ROW) + EXTRA);
   const nodes = [];
   for (let i = first; i < last; i++) nodes.push(row(i));
+  const hadListFocus = box.contains(document.activeElement);
   drawing = true;
   box.replaceChildren(...nodes);
   drawing = false;
   const input = box.querySelector("input");
   if (input && document.activeElement !== input) { input.focus(); input.select(); }
+  else if (hadListFocus && !input) { explorer.focus({preventScroll: true}); }
 }
 const later = () => { if (!scheduled) { scheduled = true; requestAnimationFrame(draw); } };
 
@@ -325,36 +318,44 @@ tools.sort.addEventListener("click", (e) => {
 
 const pathAt = (e) => e.target.closest?.(".row")?.dataset.path ?? null;
 
+explorer.addEventListener("mousedown", (e) => {
+  if (e.target.closest?.("input, button")) return;
+  explorer.focus({preventScroll: true});
+});
+
 list.addEventListener("click", (e) => {
   const path = pathAt(e);
   if (!path || naming) return;
   const {rows} = data();
   if (e.altKey) {                       // Option-click adds a row to what is chosen, or takes it out
     e.preventDefault();
+    e.stopPropagation();
     if (!chosen.delete(path)) chosen.add(path);
     anchor = cursor = path;
-    explorer.focus();
+    explorer.focus({preventScroll: true});
   } else if (e.shiftKey && anchor) {    // Shift-click chooses every row from the last one clicked to this one
     e.preventDefault();
+    e.stopPropagation();
     const [a, b] = [rows.indexOf(anchor), rows.indexOf(path)].sort((x, y) => x - y);
     chosen.clear();
     for (const entry of rows.slice(a, b + 1)) if (typeof entry === "string") chosen.add(entry);
     cursor = path;
-    explorer.focus();
+    explorer.focus({preventScroll: true});
   } else {
     chosen.clear();
     chosen.add(path);
     anchor = cursor = path;
     if (isFolder(path)) {
       cancelPreview();
-      explorer.focus();
+      explorer.focus({preventScroll: true});
       send({toggle: path});
     } else {
       e.preventDefault();
+      e.stopPropagation();
       if (navMode() === "Focus editor on click (Obsidian)") {
         openFile(path, true);
       } else {
-        explorer.focus();
+        explorer.focus({preventScroll: true});
         openFile(path, false);
       }
     }
@@ -365,6 +366,7 @@ list.addEventListener("dblclick", (e) => {
   const path = pathAt(e);
   if (!path || naming || isFolder(path)) return;
   e.preventDefault();
+  e.stopPropagation();
   openFile(path, true);
 });
 list.addEventListener("contextmenu", (e) => { e.preventDefault(); rowMenu(pathAt(e), e.clientX, e.clientY); });
@@ -407,13 +409,17 @@ list.addEventListener("dragend", () => { dragged = []; over(null); });
 
 // Arrows move through the rows, Right and Left open and close a folder, Return opens a file, F2
 // renames, and Delete or Cmd-Backspace moves what is chosen to the Trash.
-explorer.addEventListener("keydown", (e) => {
+document.addEventListener("keydown", (e) => {
   if (naming) return;
+  if (e.target?.closest?.("input, textarea")) return;
+  if (!ask.hidden && e.key !== "Escape") return;
+  if (e.key === "Enter" && e.target?.closest?.("button")) return;
   const {rows, open} = data();
   const at = rows.indexOf(cursor ?? data().current);
   const entry = typeof rows[at] === "string" ? rows[at] : null;
   const move = (to, fromArrows = false) => {
     if (to < 0 || to >= rows.length || typeof rows[to] !== "string") return;
+    if (document.activeElement !== explorer) explorer.focus({preventScroll: true});
     cursor = anchor = rows[to];
     chosen.clear();
     chosen.add(cursor);
@@ -425,7 +431,7 @@ explorer.addEventListener("keydown", (e) => {
       cancelPreview();
     }
   };
-  if (e.key === "Escape") { cancelPreview(); closeMenu(); if (!ask.hidden) { ask.hidden = true; explorer.focus(); } chosen.clear(); draw(); }
+  if (e.key === "Escape") { cancelPreview(); closeMenu(); if (!ask.hidden) { ask.hidden = true; explorer.focus({preventScroll: true}); } chosen.clear(); draw(); }
   else if (e.key === "ArrowDown") move(at < 0 ? 0 : at + 1, true);
   else if (e.key === "ArrowUp") move(at < 0 ? rows.length - 1 : at - 1, true);
   else if (e.key === "ArrowRight" && entry && isFolder(entry) && !open.includes(entry)) send({toggle: entry});
