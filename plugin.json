@@ -2,7 +2,7 @@
   "api": 1,
   "id": "mardo.explorer",
   "name": "File Explorer",
-  "version": "1.0.0",
+  "version": "0.9.1",
   "main": "main.js",
   "scope": "app",
   "folders": true,

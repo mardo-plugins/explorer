@@ -182,10 +182,16 @@ export function onLoad({mardo, settings}) {
       if (follow) revealDoc(v);
       await rebuild(v);
     } else {
+      const nextRel = relPath(info);
+      const changed = v.current !== nextRel;
       v.docId = editorId;
-      v.current = relPath(info);
-      if (follow) revealDoc(v);
-      await rebuild(v);
+      v.current = nextRel;
+      if (v.rows && v.rows.includes(nextRel)) {
+        if (changed && follow) revealDoc(v);
+      } else {
+        if (follow) revealDoc(v);
+        await rebuild(v);
+      }
     }
   }
 
