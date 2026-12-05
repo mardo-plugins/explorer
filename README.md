@@ -1,6 +1,6 @@
 # File Explorer for Mardo
 
-Your project's files as a native sidebar tree in [Mardo](https://mardo.app) — create, rename, move, duplicate, sort, undo/redo, and trash notes and folders right beside your writing.
+Your project's files as a native sidebar tree in [Mardo](https://mardo.app) — built on a zero-allocation 120 Hz render loop with live Markdown & image preview, Apple Notes / VS Code / Obsidian navigation modes, `mardo <folder>` launch support, and full file management.
 
 ## Install
 
@@ -11,26 +11,29 @@ mardo plugin install mardo.explorer
 ```
 
 **Or from Settings in Mardo:**
-1. Download `mardo.explorer-0.9.0.zip` from [Releases](https://github.com/mardo-plugins/explorer/releases).
+1. Download `mardo.explorer-1.0.0.zip` from [Releases](https://github.com/mardo-plugins/explorer/releases).
 2. Open **Mardo → Settings (`Cmd-,`) → Plugins**.
 3. Click **Install…** and select the downloaded `.zip`.
 
 **Direct release URL install:**
 
 ```sh
-mardo plugin install https://github.com/mardo-plugins/explorer/releases/download/v0.9.0/mardo.explorer-0.9.0.zip
+mardo plugin install https://github.com/mardo-plugins/explorer/releases/download/v1.0.0/mardo.explorer-1.0.0.zip
 ```
 
 ## Features
 
-- **Project & vault tree** with virtualized scrolling (smooth on folders with thousands of files)
+- **120 Hz zero-allocation game loop:** fixed pooled virtualized DOM rows positioned via `translate3d` with single-rAF dirty coalescing—stays butter-smooth on folders with thousands of files
+- **Zero-detach live preview:** arrow keys and single-clicks preview Markdown notes and native images instantly in the editor without stealing sidebar focus or leaking open documents (Apple Notes style by default; switch to VS Code or Obsidian navigation modes in Settings)
+- **Open folders directly:** run `mardo /path/to/folder` or drop a folder onto Mardo to open it straight into File Explorer (`folders: true`)
+- **Clear file extensions & Markdown highlights:** displays real filenames and extensions clearly with subtle Markdown icons
 - **Header actions:** New Note, New Folder, Sort (6 orders), Auto-reveal current file, Expand / Collapse all
 - **Full file management:** inline rename (`F2` or context menu), duplicate, drag-and-drop move, folder picker move, move to Trash (`Delete` / `Cmd-Delete`), Reveal in Finder, Copy path, Option/Shift multi-select
 - **Finder-style Undo / Redo:** `Cmd-Z` / `Cmd-Shift-Z` when the sidebar is focused undoes/redoes new empty folders, new empty notes, renames, and moves (protects non-empty folders and notes)
 - **Left or Right sidebar:** switch live in **Settings → Plugins → File Explorer → Sidebar position**
 - **Drag into editor:** drag any note or image from the tree into your document to insert a Markdown link
 - **Obsidian-aware:** respects `.obsidian/app.json` new-note folder settings when present
-- **Keyboard toggle:** `Cmd-Ctrl-Opt-E` shows or hides the File Explorer
+- **Keyboard toggle:** `Cmd-Ctrl-Opt-E` shows or hides the File Explorer (persists across launches)
 
 ## Permissions
 
