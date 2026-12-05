@@ -149,13 +149,23 @@ mardo-item[item^="explorer"] {
   position: relative;
 }
 
-/* Individual rows */
+.explorer .sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* Individual pooled GPU-composited rows (zero layout thrash on scroll) */
 .explorer .row {
   position: absolute;
+  top: 0;
   left: 6px;
   right: 6px;
   height: 26px;
   box-sizing: border-box;
+  padding-left: calc(22px + var(--d, 0) * 16px);
   padding-right: 8px;
   display: flex;
   align-items: center;
@@ -164,14 +174,26 @@ mardo-item[item^="explorer"] {
   color: inherit;
   text-decoration: none;
   cursor: default;
+  contain: layout style paint;
+  will-change: transform;
 }
 
-.explorer .row .guide {
+.explorer .row[hidden] {
+  display: none;
+}
+
+.explorer .row::before {
+  content: "";
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 1px;
-  background: color-mix(in srgb, var(--mardo-border) 85%, transparent);
+  left: 13px;
+  width: calc(var(--d, 0) * 16px);
+  background-image: repeating-linear-gradient(
+    to right,
+    color-mix(in srgb, var(--mardo-border) 85%, transparent) 0 1px,
+    transparent 1px 16px
+  );
   pointer-events: none;
 }
 
@@ -185,6 +207,18 @@ mardo-item[item^="explorer"] {
   margin-right: -2px;
   color: var(--mardo-muted);
   opacity: 0.7;
+}
+
+.explorer .row:not(.folder) .chev {
+  display: none;
+}
+
+.explorer .row.note .glyph {
+  display: none;
+}
+
+.explorer .row.renaming > span {
+  visibility: hidden;
 }
 
 .explorer .folder:hover .chev {
@@ -292,8 +326,27 @@ mardo-item[item^="explorer"] {
   font-size: 11.5px;
 }
 
-/* Inline rename field */
-.explorer .row input {
+/* Pooled inline rename field overlaid without mutating row slots */
+.explorer .rename-wrap {
+  position: absolute;
+  top: 0;
+  left: 6px;
+  right: 6px;
+  height: 26px;
+  box-sizing: border-box;
+  padding-left: calc(40px + var(--d, 0) * 16px);
+  padding-right: 8px;
+  display: flex;
+  align-items: center;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.explorer .rename-wrap[hidden] {
+  display: none;
+}
+
+.explorer .rename-input {
   flex: 1;
   min-width: 0;
   height: 20px;
@@ -307,6 +360,7 @@ mardo-item[item^="explorer"] {
   border: 1px solid var(--mardo-accent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--mardo-accent) 20%, transparent);
   outline: none;
+  pointer-events: auto;
 }
 
 /* Context & sort popover menu */

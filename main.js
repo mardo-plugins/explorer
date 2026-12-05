@@ -434,6 +434,15 @@ export function onLoad({mardo, settings}) {
         if (!project) return;
         v.notice = null;
 
+        if (typeof data.preview === "string") {
+          const ok = await mardo.previewFile({
+            root: v.root,
+            path: data.preview,
+            window: v.winId,
+          });
+          if (ok) v.current = data.preview;
+          return;
+        }
         if (typeof data.open === "string") {
           const edId = await mardo.openFile({
             root: v.root,
