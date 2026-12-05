@@ -164,7 +164,6 @@ mardo-item[item^="explorer"] {
   color: inherit;
   text-decoration: none;
   cursor: default;
-  transition: background 80ms ease;
 }
 
 .explorer .row .guide {
@@ -186,7 +185,6 @@ mardo-item[item^="explorer"] {
   margin-right: -2px;
   color: var(--mardo-muted);
   opacity: 0.7;
-  transition: transform 120ms ease, opacity 100ms ease;
 }
 
 .explorer .folder:hover .chev {
@@ -203,7 +201,6 @@ mardo-item[item^="explorer"] {
   height: 14px;
   color: var(--mardo-muted);
   opacity: 0.72;
-  transition: color 100ms ease, opacity 100ms ease;
 }
 
 .explorer .row.folder .glyph {
@@ -214,24 +211,34 @@ mardo-item[item^="explorer"] {
   font-weight: 500;
 }
 
+/* Markdown files stand out immediately; non-Markdown files stay legible with real extensions intact. */
+.explorer .row.md {
+  color: var(--mardo-text);
+}
+
+.explorer .row.md > span {
+  font-weight: 500;
+}
+
+.explorer .row.md .glyph {
+  color: var(--mardo-accent);
+  opacity: 0.95;
+}
+
+.explorer .row.other {
+  color: var(--mardo-muted);
+}
+
+.explorer .row.other .glyph {
+  opacity: 0.58;
+}
+
 .explorer .row > span {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.explorer .row small {
-  flex: none;
-  padding: 1px 5px;
-  border-radius: 4px;
-  font: 600 8.5px/13px var(--mardo-mono, var(--mardo-font));
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--mardo-muted);
-  background: color-mix(in srgb, var(--mardo-text) 6%, transparent);
-  border: 1px solid color-mix(in srgb, var(--mardo-border) 85%, transparent);
 }
 
 /* Native-Mac hover / selection / active document states */
@@ -241,6 +248,10 @@ mardo-item[item^="explorer"] {
 
 .explorer .row:hover .glyph {
   opacity: 0.95;
+}
+
+.explorer .row.other:hover {
+  color: var(--mardo-text);
 }
 
 .explorer:focus-within .row.cursor {

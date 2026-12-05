@@ -13,7 +13,7 @@ const item = document.querySelector('mardo-item[item^="explorer"]') ?? document.
 const explorer = item.querySelector(".explorer");
 const send = (data) => mardo.send({id: item.getAttribute("item"), data});
 const ROW = 26;      // the height of a row in pixels, as in explorer.css
-const EXTRA = 10;    // rows drawn above and below what is in view
+const EXTRA = 20;    // rows kept mounted above and below what is in view
 const SORTS = [["name", "File name (A to Z)"], ["name-desc", "File name (Z to A)"], ["modified", "Modified time (new to old)"],
                ["modified-asc", "Modified time (old to new)"], ["created", "Created time (new to old)"], ["created-asc", "Created time (old to new)"]];
 const MARKDOWN = /\.(md|markdown|mdown|mkd|mkdn|mdx|mdc|qmd|rmd|mdtext|mdtxt)$/i;
@@ -30,7 +30,7 @@ const GLYPHS = {
   chev: '<svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.25 2.5L7.75 6L4.25 9.5"/></svg>',
   dir: '<svg class="glyph" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.4 1.5h4.8A1.5 1.5 0 0 1 14 6v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12V4.5z"/></svg>',
   dirOpen: '<svg class="glyph" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5.2A1.5 1.5 0 0 1 3.5 3.7h2.7l1.3 1.4h4.5a1.5 1.5 0 0 1 1.5 1.5V7H4.2a1.2 1.2 0 0 0-1.15.86L2 11.5V5.2z"/><path d="M2.2 12.2l1.2-4.4A1 1 0 0 1 4.36 7h9.44a.8.8 0 0 1 .77 1.02l-1.1 4.2a1.2 1.2 0 0 1-1.16.88H3.1a.9.9 0 0 1-.9-.9z"/></svg>',
-  doc: '<svg class="glyph" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.2h5.2L12.5 5.5v8.3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3.2a1 1 0 0 1 1-1z"/><path d="M9 2.3v3.4h3.4M5.5 8.2h5M5.5 10.8h3.6"/></svg>',
+  md: '<svg class="glyph md-glyph" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="1.25" y="2.75" width="13.5" height="10.5" rx="2"/><path d="M3.7 10.4V5.7L5.8 8.2L7.9 5.7v4.7"/><path d="M11.3 5.7v4.5M9.9 8.8l1.4 1.5 1.4-1.5"/></svg>',
   image: '<svg class="glyph" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="2.8" width="11.6" height="10.4" rx="1.6"/><circle cx="5.8" cy="6.2" r="1.1"/><path d="M3.2 11.6l2.8-2.8 2.2 2.1 2-2.2 2.6 2.9"/></svg>',
   file: '<svg class="glyph" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.2h5.2L12.5 5.5v8.3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3.2a1 1 0 0 1 1-1z"/><path d="M9 2.3v3.4h3.4"/></svg>',
 };
@@ -96,9 +96,9 @@ const parent = (path) => path.replace(/[^/]+\/?$/, "");
 const fullName = (path) => path.slice(parent(path).length).replace(/\/$/, "");
 // A file's name in two parts: "intro.md" → ["intro", ".md"]. A folder's name has one.
 const split = (path) => { const name = fullName(path), dot = isFolder(path) ? -1 : name.lastIndexOf("."); return dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""]; };
-// A note shows without its ending; any other file shows its ending as a tag.
-const label = (path) => (isFolder(path) || !MARKDOWN.test(path) ? split(path)[0] : fullName(path).replace(MARKDOWN, ""));
-const tag = (path) => (isFolder(path) || MARKDOWN.test(path) ? "" : split(path)[1].slice(1));
+// Show real filenames with their extensions clearly intact; strip .md only for Markdown link labels.
+const label = (path) => fullName(path);
+const linkLabel = (path) => (isFolder(path) || !MARKDOWN.test(path) ? fullName(path) : fullName(path).replace(MARKDOWN, ""));
 const depth = (row) => (row.in ?? row).split("/").length - (typeof row === "string" && isFolder(row) ? 2 : 1);
 // The way to a row from the document's own folder, as a link in the document would have it.
 function link(path) {
@@ -110,17 +110,26 @@ function link(path) {
 // What an action applies to: the rows chosen if this one is among them, or this one.
 const targets = (path) => (chosen.has(path) ? [...chosen] : [path]);
 
-function row(index) {
-  const {rows, open, current} = data(), entry = rows[index];
+function rowClass(entry, isOpen, current) {
+  if (typeof entry !== "string") return "row note";
+  const folder = isFolder(entry);
+  const md = !folder && MARKDOWN.test(entry);
+  const kind = folder ? `folder${isOpen ? " open" : ""}` : `file ${md ? "md" : "other"}`;
+  const marks = `${entry === current ? " current" : ""}${entry === cursor ? " cursor" : ""}${chosen.has(entry) ? " chosen" : ""}${entry === dropAt ? " drop" : ""}`;
+  return `row ${kind}${marks}`;
+}
+
+function row(index, openSet, current) {
+  const entry = data().rows[index];
   const d = depth(entry);
   const style = `top: ${index * ROW}px; padding-left: ${22 + 16 * d}px`;
   if (typeof entry !== "string") return make("div", {className: "row note", style, textContent: entry.note});
   const folder = isFolder(entry);
-  const isOpen = folder && open.includes(entry);
-  const marks = `${entry === current ? " current" : ""}${entry === cursor ? " cursor" : ""}${chosen.has(entry) ? " chosen" : ""}${entry === dropAt ? " drop" : ""}`;
+  const isOpen = folder && openSet.has(entry);
+  const className = rowClass(entry, isOpen, current);
   const node = folder
-    ? make("div", {className: `row folder${isOpen ? " open" : ""}${marks}`, style})
-    : make("a", {className: `row file${marks}`, style, href: link(entry)});
+    ? make("div", {className, style})
+    : make("a", {className, style, href: link(entry)});
   for (let g = 0; g < d; g++) {
     node.append(make("b", {className: "guide", style: `left: ${13 + 16 * g}px`}));
   }
@@ -129,7 +138,7 @@ function row(index) {
     chev.append(cloneGlyph("chev"));
     node.append(chev, cloneGlyph(isOpen ? "dirOpen" : "dir"));
   } else {
-    node.append(cloneGlyph(MARKDOWN.test(entry) ? "doc" : IMAGE.test(entry) ? "image" : "file"));
+    node.append(cloneGlyph(MARKDOWN.test(entry) ? "md" : IMAGE.test(entry) ? "image" : "file"));
   }
   node.dataset.path = entry;
   node.draggable = true;
@@ -142,7 +151,7 @@ function row(index) {
       else if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "z" && input.value === naming.initial) {
         naming = null;
         send({undo: true});
-        explorer.focus();
+        explorer.focus({preventScroll: true});
         draw();
         e.preventDefault();
       }
@@ -154,35 +163,85 @@ function row(index) {
     node.draggable = false;
   } else {
     node.append(make("span", {textContent: label(entry)}));
-    if (tag(entry)) node.append(make("small", {textContent: tag(entry)}));
   }
   return node;
 }
 
-// Place the rows that are in view. Called for new data and, once a frame at most, while scrolling.
-function draw() {
+// Reconcile only rows entering/leaving the viewport or changing state — never tear down
+// mounted DOM nodes or header icons on scroll.
+const mounted = new Map(); // index -> {entry, open, naming, node}
+let renderedFirst = -1;
+let renderedLast = -1;
+let lastTitle = null;
+let lastHasOpen = null;
+let lastNotice = null;
+let lastBoxHeight = -1;
+
+function draw(scrollOnly = false) {
   scheduled = false;
-  const {rows} = data();
-  title.textContent = data().title;
-  tools.follow.classList.toggle("on", data().follow);
-  tools.all.innerHTML = icon(data().open.length ? "close" : "open");
-  tools.all.title = data().open.length ? "Collapse all" : "Expand all";
-  notice.textContent = data().notice ?? "";
-  notice.hidden = !data().notice;
-  box.style.height = `${rows.length * ROW}px`;
+  const d = data();
+  const {rows, open, current} = d;
   const first = Math.max(0, Math.floor(list.scrollTop / ROW) - EXTRA);
   const last = Math.min(rows.length, Math.ceil((list.scrollTop + list.clientHeight) / ROW) + EXTRA);
-  const nodes = [];
-  for (let i = first; i < last; i++) nodes.push(row(i));
+  if (scrollOnly && first === renderedFirst && last === renderedLast) return;
+
+  if (!scrollOnly) {
+    if (d.title !== lastTitle) { title.textContent = d.title; lastTitle = d.title; }
+    tools.follow.classList.toggle("on", d.follow);
+    const hasOpen = open.length > 0;
+    if (hasOpen !== lastHasOpen) {
+      tools.all.innerHTML = icon(hasOpen ? "close" : "open");
+      tools.all.title = hasOpen ? "Collapse all" : "Expand all";
+      lastHasOpen = hasOpen;
+    }
+    const nextNotice = d.notice ?? "";
+    if (nextNotice !== lastNotice) {
+      notice.textContent = nextNotice;
+      notice.hidden = !nextNotice;
+      lastNotice = nextNotice;
+    }
+    const nextHeight = rows.length * ROW;
+    if (nextHeight !== lastBoxHeight) {
+      box.style.height = `${nextHeight}px`;
+      lastBoxHeight = nextHeight;
+    }
+  }
+
+  const openSet = new Set(open);
   const hadListFocus = box.contains(document.activeElement);
   drawing = true;
-  box.replaceChildren(...nodes);
+  for (const [idx, rec] of mounted) {
+    if (idx < first || idx >= last) {
+      rec.node.remove();
+      mounted.delete(idx);
+    }
+  }
+  for (let i = first; i < last; i++) {
+    const entry = rows[i];
+    const isOpen = typeof entry === "string" && isFolder(entry) && openSet.has(entry);
+    const isNaming = typeof entry === "string" && naming?.path === entry;
+    const prev = mounted.get(i);
+    if (prev && prev.entry === entry && prev.open === isOpen && prev.naming === isNaming) {
+      const cls = rowClass(entry, isOpen, current);
+      if (prev.node.className !== cls) prev.node.className = cls;
+      continue;
+    }
+    const next = row(i, openSet, current);
+    if (prev) prev.node.replaceWith(next);
+    else box.append(next);
+    mounted.set(i, {entry, open: isOpen, naming: isNaming, node: next});
+  }
   drawing = false;
-  const input = box.querySelector("input");
-  if (input && document.activeElement !== input) { input.focus(); input.select(); }
-  else if (hadListFocus && !input) { explorer.focus({preventScroll: true}); }
+  renderedFirst = first;
+  renderedLast = last;
+
+  if (!scrollOnly) {
+    const input = box.querySelector("input");
+    if (input && document.activeElement !== input) { input.focus(); input.select(); }
+    else if (hadListFocus && !input && !box.contains(document.activeElement)) { explorer.focus({preventScroll: true}); }
+  }
 }
-const later = () => { if (!scheduled) { scheduled = true; requestAnimationFrame(draw); } };
+const later = () => { if (!scheduled) { scheduled = true; requestAnimationFrame(() => draw(true)); } };
 
 // Bring a row into view.
 function show(index) {
@@ -387,7 +446,7 @@ list.addEventListener("dragstart", (e) => {
   if (!path) return;
   dragged = targets(path);
   e.dataTransfer.effectAllowed = "copyMove";
-  e.dataTransfer.setData("text/plain", dragged.filter((p) => !isFolder(p)).map((p) => `${IMAGE.test(p) ? "!" : ""}[${label(p)}](${link(p)})`).join("\n"));
+  e.dataTransfer.setData("text/plain", dragged.filter((p) => !isFolder(p)).map((p) => `${IMAGE.test(p) ? "!" : ""}[${linkLabel(p)}](${link(p)})`).join("\n"));
 });
 list.addEventListener("dragover", (e) => {
   const to = folderAt(e);
