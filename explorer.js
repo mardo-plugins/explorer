@@ -24,7 +24,7 @@ const SORTS = [
   ["created", "Created time (new to old)"], ["created-asc", "Created time (old to new)"],
 ];
 const MARKDOWN = /\.(md|markdown|mdown|mkd|mkdn|mdx|mdc|qmd|rmd|mdtext|mdtxt)$/i;
-const IMAGE = /\.(avif|bmp|gif|jpe?g|png|svg|webp)$/i;
+const IMAGE = /\.(avif|bmp|gif|heic|jpe?g|png|svg|tiff?|webp)$/i;
 const ICONS = {
   note: "M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5M18.5 3.5a2.12 2.12 0 0 1 3 3L12 16l-4 1 1-4 9.5-9.5z",
   folder: "M3 7a2 2 0 0 1 2-2h4.2l2 2H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7zM12 10.5v5M9.5 13h5",
@@ -627,7 +627,7 @@ document.addEventListener("keydown", (e) => {
     S.chosen.clear();
     S.chosen.add(S.cursor);
     S.scrollTarget = to;
-    if (fromArrows && S.navigation === "Live preview (Apple Notes)" && !isFolder(S.cursor) && MARKDOWN.test(S.cursor)) {
+    if (fromArrows && S.navigation === "Live preview (Apple Notes)" && !isFolder(S.cursor) && (MARKDOWN.test(S.cursor) || IMAGE.test(S.cursor))) {
       previewFile(S.cursor);
     } else {
       cancelPreview();
