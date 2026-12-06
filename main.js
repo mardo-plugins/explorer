@@ -1,5 +1,6 @@
 // File Explorer: Obsidian's file explorer as a scope: "app" plugin on the native "left" sidebar.
-// Uses explicit mardo.project({root}) primitives, mardo.openFile, mardo.revealInFileManager, and split events.
+// Uses explicit mardo.project({root}) primitives, mardo.openFile, mardo.previewFile,
+// mardo.revealInFileManager, and split events.
 
 const ROOM = 100000;
 const FOLDERS = 200;
@@ -29,17 +30,19 @@ const carry = (open, from, to) => open.map((f) => (from.endsWith("/") && f.start
 const sizeOf = (rows) => rows.reduce((sum, row) => sum + (row.in ?? row).length + 3, 0);
 const relPath = (info) => info.path.slice(info.root.replace(/\/$/, "").length + 1);
 
-async function listFolder(project, sortKey, folder, room) {
-  const [by, turned] = ORDERS[sortKey];
-  let entries;
-  try { entries = await project.list({dir: folder.replace(/\/$/, "")}) ?? []; }
+async function listRaw(project, folder) {
+  try { return {entries: await project.list({dir: folder.replace(/\/$/, "")}) ?? [], capped: false}; }
   catch (error) {
     if (error.code !== "cap_exceeded") throw error;
-    return [{in: folder, note: "More than 10,000 items"}];
+    return {entries: null, capped: true};
   }
-  entries = entries.filter((e) => !e.name.startsWith("."));
-  const folders = entries.filter((e) => e.dir);
-  const files = entries.filter((e) => !e.dir);
+}
+
+function formatEntries(rawEntries, sortKey, folder, room) {
+  const [by, turned] = ORDERS[sortKey];
+  const visible = rawEntries.filter((e) => !e.name.startsWith("."));
+  const folders = visible.filter((e) => e.dir);
+  const files = visible.filter((e) => !e.dir);
   folders.sort((a, b) => NAMES.compare(a.name, b.name));
   if (by === "name") {
     files.sort((a, b) => NAMES.compare(a.name, b.name));
@@ -57,11 +60,15 @@ async function listFolder(project, sortKey, folder, room) {
   return fit === rows.length ? rows : [...rows.slice(0, fit), {in: folder, note: `${(rows.length - fit).toLocaleString("en")} more`}];
 }
 
+async function listFolder(project, sortKey, folder, room) {
+  const {entries, capped} = await listRaw(project, folder);
+  if (capped) return [{in: folder, note: "More than 10,000 items"}];
+  return formatEntries(entries, sortKey, folder, room);
+}
+
 async function freeName(project, folder, base, ext) {
-  let entries = [];
-  try { entries = await project.list({dir: folder.replace(/\/$/, "")}) ?? []; }
-  catch (error) { if (error.code !== "cap_exceeded") throw error; }
-  const taken = new Set(entries.map((e) => e.name.toLowerCase()));
+  const {entries} = await listRaw(project, folder);
+  const taken = new Set((entries ?? []).map((e) => e.name.toLowerCase()));
   for (let n = 0; ; n++) {
     const name = `${base}${n ? " " + n : ""}${ext}`;
     if (!taken.has(name.toLowerCase())) return name;
@@ -71,10 +78,8 @@ async function freeName(project, folder, base, ext) {
 async function listPlaces(project) {
   const folders = [""];
   for (let i = 0; i < folders.length; i++) {
-    let entries = [];
-    try { entries = await project.list({dir: folders[i].replace(/\/$/, "")}) ?? []; }
-    catch (error) { if (error.code !== "cap_exceeded") throw error; }
-    for (const e of entries) {
+    const {entries} = await listRaw(project, folders[i]);
+    for (const e of entries ?? []) {
       if (!e.dir || e.name.startsWith(".")) continue;
       if (folders.length === FOLDERS) return {folders, more: true};
       folders.push(folders[i] + e.name + "/");
@@ -83,18 +88,25 @@ async function listPlaces(project) {
   return {folders, more: false};
 }
 
-async function hasProjectMarker(project) {
-  try {
-    const entries = await project.list({dir: ""}) ?? [];
-    return entries.some((e) => e.name === ".git" || e.name === ".obsidian");
-  } catch {
-    return false;
-  }
-}
-
 export function onLoad({mardo, settings}) {
   let userOpen = null, lastOpenSetting = settings.open, follow = true, globalSort = "name";
-  const views = new Map(); // winId → {winId, docId, root, title, current, open, rows, sort, naming, pick, notice, shown, folderPinned, isProject}
+  const views = new Map();
+
+  function makeView(winId, root, {docId = null, current = "", folderPinned = false} = {}) {
+    return {
+      winId, docId, root, title: nameOf(root + "/") || "/",
+      current, open: [], rows: null, sort: globalSort,
+      naming: null, namingSeq: 0, pick: null, notice: null, shown: 0,
+      undo: [], redo: [], folderPinned: Boolean(folderPinned), isProject: null,
+      rebuildGen: 0, navGen: 0, navSeq: 0, chain: Promise.resolve(),
+    };
+  }
+
+  function runExclusive(v, fn) {
+    const next = v.chain.then(fn, fn);
+    v.chain = next.catch(() => {});
+    return next;
+  }
 
   function isVisible(v) {
     if (!v || !v.rows) return false;
@@ -106,47 +118,91 @@ export function onLoad({mardo, settings}) {
     return false;
   }
 
+  // Strictly window-scoped lookup (never fall back across unrelated windows).
   const viewFor = (winId, itemId) => {
     if (winId && views.has(winId)) return views.get(winId);
     const m = /^(?:explorer|move-to)-(.+)$/.exec(itemId ?? "");
     if (m && views.has(m[1])) return views.get(m[1]);
-    return [...views.values()][0] ?? null;
+    return null;
   };
+
+  function openAncestors(v, folder) {
+    if (!folder || v.open.includes(folder)) return;
+    const missing = ancestors(folder).filter((f) => !v.open.includes(f));
+    if (missing.length) v.open = [...v.open, ...missing];
+  }
 
   function revealDoc(v) {
     if (!v.current) return;
-    const parts = v.current.split("/").slice(0, -1);
-    v.open = [...new Set([...v.open, ...parts.map((_, i) => parts.slice(0, i + 1).join("/") + "/")])];
+    openAncestors(v, parent(v.current));
     v.shown = (v.shown ?? 0) + 1;
+  }
+
+  function syncCurrent(v) {
+    if (!v.docId) return;
+    const info = mardo.editorInfo({editor: v.docId});
+    if (info?.path && info.root === v.root) v.current = relPath(info);
   }
 
   async function rebuild(v, expandAll = false) {
     const project = mardo.project({root: v.root});
     if (!project) { v.rows = null; return; }
-    if (v.isProject === null) v.isProject = await hasProjectMarker(project);
-    const openSet = new Set(v.open), listed = new Map(), queue = [""];
+    const gen = ++v.rebuildGen;
+    const openSet = new Set(v.open);
+    const listed = new Map();
+    const visited = [];
+    let level = [""];
     let room = ROOM, full = false, more = false;
-    for (let i = 0; i < queue.length; i++) {
-      if (full && i > 0 && !openSet.has(queue[i])) { more = true; continue; }
-      const rows = await listFolder(project, v.sort, queue[i], room);
-      room -= sizeOf(rows);
-      full ||= rows.at(-1)?.note?.endsWith("more") ?? false;
-      listed.set(queue[i], rows);
-      for (const row of rows) {
-        if (openSet.has(row) || (expandAll && isFolder(row) && queue.length <= FOLDERS)) queue.push(row);
-        else if (expandAll && isFolder(row)) more = true;
+
+    while (level.length) {
+      const batch = [];
+      for (const folder of level) {
+        if (full && folder !== "" && !openSet.has(folder)) { more = true; continue; }
+        batch.push(folder);
       }
+      if (!batch.length) break;
+
+      const results = await Promise.all(batch.map((folder) => listRaw(project, folder)));
+      if (v.rebuildGen !== gen) return;
+
+      const nextLevel = [];
+      for (let i = 0; i < batch.length; i++) {
+        const folder = batch[i];
+        const {entries, capped} = results[i];
+        if (folder === "" && v.isProject === null) {
+          v.isProject = Boolean(entries?.some((e) => e.name === ".git" || e.name === ".obsidian"));
+        }
+        const rows = capped
+          ? [{in: folder, note: "More than 10,000 items"}]
+          : formatEntries(entries, v.sort, folder, room);
+        room -= sizeOf(rows);
+        full ||= rows.at(-1)?.note?.endsWith("more") ?? false;
+        listed.set(folder, rows);
+        visited.push(folder);
+        for (const row of rows) {
+          if (openSet.has(row) || (expandAll && isFolder(row) && (visited.length + nextLevel.length) <= FOLDERS)) {
+            nextLevel.push(row);
+          } else if (expandAll && isFolder(row)) {
+            more = true;
+          }
+        }
+      }
+      level = nextLevel;
     }
+
+    if (v.rebuildGen !== gen) return;
     const rows = [];
-    const walk = (folder) => { for (const row of listed.get(folder) ?? []) { rows.push(row); if (listed.has(row)) walk(row); } };
+    const walk = (folder) => {
+      for (const row of listed.get(folder) ?? []) {
+        rows.push(row);
+        if (listed.has(row)) walk(row);
+      }
+    };
     walk("");
     v.rows = rows;
-    v.open = queue.slice(1).filter((f) => listed.has(f));
+    v.open = visited.slice(1).filter((f) => listed.has(f));
     v.title = nameOf(v.root + "/") || "/";
-    if (v.docId) {
-      const info = mardo.editorInfo({editor: v.docId});
-      if (info?.path && info.root === v.root) v.current = relPath(info);
-    }
+    syncCurrent(v);
     if (more) v.notice = `Opened ${v.open.length} folders; the rest are closed`;
   }
 
@@ -154,12 +210,7 @@ export function onLoad({mardo, settings}) {
     if (!winId || !root) return;
     let v = views.get(winId);
     if (!v || v.root !== root) {
-      v = {
-        winId, docId: v?.docId ?? null, root, title: nameOf(root + "/") || "/",
-        current: "", open: [], rows: null, sort: globalSort,
-        naming: null, pick: null, notice: null, shown: 0, undo: [], redo: [],
-        folderPinned: Boolean(pinOpen), isProject: null,
-      };
+      v = makeView(winId, root, {docId: v?.docId ?? null, folderPinned: pinOpen});
       views.set(winId, v);
     } else if (pinOpen) {
       v.folderPinned = true;
@@ -172,12 +223,7 @@ export function onLoad({mardo, settings}) {
     if (!info || !info.path || !info.root) return;
     let v = views.get(info.window);
     if (!v || v.root !== info.root) {
-      v = {
-        winId: info.window, docId: editorId, root: info.root, title: nameOf(info.root + "/") || "/",
-        current: relPath(info), open: [], rows: null, sort: globalSort,
-        naming: null, pick: null, notice: null, shown: 0, undo: [], redo: [],
-        folderPinned: false, isProject: null,
-      };
+      v = makeView(info.window, info.root, {docId: editorId, current: relPath(info)});
       views.set(info.window, v);
       if (follow) revealDoc(v);
       await rebuild(v);
@@ -199,6 +245,34 @@ export function onLoad({mardo, settings}) {
     v.undo.push(entry);
     if (v.undo.length > MAX_UNDO) v.undo.shift();
     v.redo = [];
+  }
+
+  async function createEntry(v, project, kind, folder) {
+    const ext = kind === "note" ? ".md" : "";
+    const name = await freeName(project, folder, "Untitled", ext);
+    const ok = kind === "folder"
+      ? await project.createDirectory({dir: folder + name})
+      : await project.write({path: folder + name, text: "", mode: "create"});
+    if (!ok) { v.notice = `“${name}” could not be made here`; return; }
+    openAncestors(v, folder);
+    const createdPath = folder + name + (kind === "folder" ? "/" : "");
+    v.namingSeq++;
+    v.naming = {path: createdPath, fresh: kind === "note", created: true};
+    recordUndo(v, {op: "create", kind, path: createdPath});
+    await rebuild(v);
+  }
+
+  async function movePaths(v, project, paths, to) {
+    const moved = [];
+    for (const path of outermost(paths)) {
+      const there = to + nameOf(path) + (path.endsWith("/") ? "/" : "");
+      if (parent(path) === to) continue;
+      if (path.endsWith("/") && to.startsWith(path)) v.notice = "A folder cannot be moved into itself";
+      else if (!(await project.move({from: path, to: there}))) v.notice = `“${nameOf(path)}” is already in ${to ? nameOf(to) : v.title}`;
+      else { v.open = carry(v.open, path, there); moved.push({from: path, to: there}); }
+    }
+    if (moved.length) recordUndo(v, {op: "move", moves: moved});
+    await rebuild(v);
   }
 
   async function runUndo(v, project) {
@@ -266,7 +340,7 @@ export function onLoad({mardo, settings}) {
         ? await project.createDirectory({dir: entry.path.replace(/\/$/, "")})
         : await project.write({path: entry.path, text: "", mode: "create"});
       if (!ok) { v.notice = `Could not recreate “${nameOf(entry.path)}”`; return; }
-      if (folder && !v.open.includes(folder)) v.open = [...v.open, ...ancestors(folder).filter((f) => !v.open.includes(f))];
+      openAncestors(v, folder);
       v.undo.push(entry);
       v.notice = entry.kind === "folder" ? `Recreated folder “${nameOf(entry.path)}”` : `Recreated “${nameOf(entry.path)}”`;
       await rebuild(v);
@@ -300,7 +374,7 @@ export function onLoad({mardo, settings}) {
 
   async function syncInitial() {
     const savedOpen = await mardo.storage({mode: "read", key: "open"});
-    if (typeof savedOpen === "boolean") userOpen = savedOpen;
+    if (userOpen === null && typeof savedOpen === "boolean") userOpen = savedOpen;
     const app = mardo.appInfo();
     for (const winId of app.windows) {
       const winInfo = mardo.windowInfo({window: winId});
@@ -338,17 +412,21 @@ export function onLoad({mardo, settings}) {
           const next = relPath(info);
           if (existing.current !== next) {
             existing.current = next;
-            if (follow) revealDoc(existing);
-            await rebuild(existing);
+            if (existing.rows && existing.rows.includes(next)) {
+              if (follow) revealDoc(existing);
+            } else {
+              if (follow) revealDoc(existing);
+              await rebuild(existing);
+            }
           }
         }
       },
-      editorClosed({editor, window}) {
+      async editorClosed({editor, window}) {
         const v = views.get(window);
         if (!v || v.docId !== editor) return;
         const winInfo = mardo.windowInfo({window});
         const remaining = winInfo?.editors?.find((x) => x !== editor && mardo.editorInfo({editor: x})?.root);
-        if (remaining) { attachEditor(remaining); return; }
+        if (remaining) { await attachEditor(remaining); return; }
         if (v.folderPinned) { v.docId = null; v.current = ""; return; }
         views.delete(window);
       },
@@ -360,10 +438,7 @@ export function onLoad({mardo, settings}) {
           if (v.root !== root || !v.rows) continue;
           const showing = new Set(["", ...v.open]);
           if (paths.some((p) => showing.has(parent(p)))) await rebuild(v);
-          else if (v.docId) {
-            const info = mardo.editorInfo({editor: v.docId});
-            if (info?.path && info.root === root) v.current = relPath(info);
-          }
+          else syncCurrent(v);
         }
       },
       async command({command, window}) {
@@ -384,33 +459,29 @@ export function onLoad({mardo, settings}) {
         if (!project) return;
         if (command === "reveal") { revealDoc(v); await rebuild(v); }
         if (command === "new-note") {
-          let folder = settings.where === "The document's folder" ? parent(v.current) : "";
-          try {
-            const rawCfg = await project.read({path: ".obsidian/app.json", range: "all"});
-            if (typeof rawCfg === "string" && rawCfg.trim()) {
-              const obsCfg = JSON.parse(rawCfg);
-              if (obsCfg.newFileLocation === "folder" && typeof obsCfg.newFileFolderPath === "string") {
-                const clean = obsCfg.newFileFolderPath.trim().replace(/^\/+|\/+$/g, "");
-                if (clean && !clean.includes("..")) {
-                  let acc = "";
-                  for (const part of clean.split("/").filter(Boolean)) {
-                    acc = acc ? `${acc}/${part}` : part;
-                    await project.createDirectory({dir: acc}).catch(() => false);
+          await runExclusive(v, async () => {
+            let folder = settings.where === "The document's folder" ? parent(v.current) : "";
+            try {
+              const rawCfg = await project.read({path: ".obsidian/app.json", range: "all"});
+              if (typeof rawCfg === "string" && rawCfg.trim()) {
+                const obsCfg = JSON.parse(rawCfg);
+                if (obsCfg.newFileLocation === "folder" && typeof obsCfg.newFileFolderPath === "string") {
+                  const clean = obsCfg.newFileFolderPath.trim().replace(/^\/+|\/+$/g, "");
+                  if (clean && !clean.includes("..")) {
+                    let acc = "";
+                    for (const part of clean.split("/").filter(Boolean)) {
+                      acc = acc ? `${acc}/${part}` : part;
+                      await project.createDirectory({dir: acc}).catch(() => false);
+                    }
+                    folder = `${clean}/`;
                   }
-                  folder = `${clean}/`;
+                } else if (obsCfg.newFileLocation === "current") {
+                  folder = parent(v.current);
                 }
-              } else if (obsCfg.newFileLocation === "current") {
-                folder = parent(v.current);
               }
-            }
-          } catch {}
-          const name = await freeName(project, folder, "Untitled", ".md");
-          const path = folder + name;
-          if (!(await project.write({path, text: "", mode: "create"}))) { v.notice = `“${name}” could not be made here`; return; }
-          if (folder && !v.open.includes(folder)) v.open = [...v.open, ...ancestors(folder).filter((f) => !v.open.includes(f))];
-          v.naming = {path, fresh: true, created: true};
-          recordUndo(v, {op: "create", kind: "note", path});
-          await rebuild(v);
+            } catch {}
+            await createEntry(v, project, "note", folder);
+          });
         }
       },
       async pick({id, window, data, cancelled}) {
@@ -421,61 +492,66 @@ export function onLoad({mardo, settings}) {
         if (cancelled || typeof data.to !== "string") return;
         const project = mardo.project({root: v.root});
         if (!project) return;
-        v.notice = null;
-        const moved = [];
-        for (const path of outermost(picked)) {
-          const there = data.to + nameOf(path) + (path.endsWith("/") ? "/" : "");
-          if (parent(path) === data.to) continue;
-          if (path.endsWith("/") && data.to.startsWith(path)) v.notice = "A folder cannot be moved into itself";
-          else if (!(await project.move({from: path, to: there}))) v.notice = `“${nameOf(path)}” is already in ${data.to ? nameOf(data.to) : v.title}`;
-          else { v.open = carry(v.open, path, there); moved.push({from: path, to: there}); }
-        }
-        if (moved.length) recordUndo(v, {op: "move", moves: moved});
-        await rebuild(v);
+        await runExclusive(v, async () => {
+          v.notice = null;
+          await movePaths(v, project, picked, data.to);
+        });
       },
       async message({id, window, data}) {
         const v = viewFor(window, id);
         if (!v || !v.rows) return;
         const project = mardo.project({root: v.root});
         if (!project) return;
-        v.notice = null;
 
+        // Passive navigation & reveal preserve `v.notice` and order via `v.navGen` + `v.navSeq`.
         if (typeof data.preview === "string") {
-          const ok = await mardo.previewFile({
-            root: v.root,
-            path: data.preview,
-            window: v.winId,
-          });
-          if (ok) v.current = data.preview;
+          const nav = ++v.navGen;
+          const seq = typeof data.navSeq === "number" ? data.navSeq : v.navSeq;
+          const ok = await mardo.previewFile({root: v.root, path: data.preview, window: v.winId});
+          if (seq > v.navSeq) v.navSeq = seq;
+          if (v.navGen === nav && ok) v.current = data.preview;
           return;
         }
         if (typeof data.open === "string") {
+          const nav = ++v.navGen;
+          const seq = typeof data.navSeq === "number" ? data.navSeq : v.navSeq;
           const edId = await mardo.openFile({
-            root: v.root,
-            path: data.open,
-            window: v.winId,
-            focus: Boolean(data.focusEditor),
+            root: v.root, path: data.open, window: v.winId, focus: Boolean(data.focusEditor),
           });
-          if (edId) {
+          if (seq > v.navSeq) v.navSeq = seq;
+          if (v.navGen === nav && edId) {
             v.docId = edId;
-            const info = mardo.editorInfo({editor: edId});
-            if (info?.path && info.root === v.root) v.current = relPath(info);
+            syncCurrent(v);
           }
           return;
         }
         if (typeof data.toggle === "string") {
-          const folder = data.toggle, at = v.rows.indexOf(folder);
-          if (at < 0) return;
+          const folder = data.toggle;
+          if (v.rows.indexOf(folder) < 0) return;
           if (v.open.includes(folder)) {
             v.open = v.open.filter((f) => !f.startsWith(folder));
             v.rows = v.rows.filter((row) => row === folder || !(row.in ?? row).startsWith(folder));
           } else {
             v.open = [...v.open, folder];
+            const gen = v.rebuildGen;
             const added = await listFolder(project, v.sort, folder, ROOM - sizeOf(v.rows));
-            v.rows = [...v.rows.slice(0, at + 1), ...added, ...v.rows.slice(at + 1)];
+            if (v.rebuildGen !== gen || !v.open.includes(folder)) return;
+            const freshAt = v.rows.indexOf(folder);
+            if (freshAt < 0) return;
+            const cleaned = v.rows.filter((row) => row === folder || !(row.in ?? row).startsWith(folder));
+            const insertAt = cleaned.indexOf(folder);
+            if (insertAt < 0) return;
+            v.rows = [...cleaned.slice(0, insertAt + 1), ...added, ...cleaned.slice(insertAt + 1)];
           }
           return;
         }
+        if (data.finder) {
+          await mardo.revealInFileManager({root: v.root, path: data.finder.replace(/\/$/, "")});
+          return;
+        }
+
+        // Actions below clear any prior notice and serialize mutations per view.
+        v.notice = null;
         if (data.follow !== undefined) {
           follow = Boolean(data.follow);
           if (!follow) return;
@@ -496,89 +572,70 @@ export function onLoad({mardo, settings}) {
           }
           return;
         }
-        if (data.undo) {
-          await runUndo(v, project);
-          return;
-        }
-        if (data.redo) {
-          await runRedo(v, project);
-          return;
-        }
-        if (data.make) {
-          const kind = data.make === "folder" ? "folder" : "note";
-          const folder = data.in ?? "";
-          const name = await freeName(project, folder, "Untitled", kind === "note" ? ".md" : "");
-          const ok = kind === "folder"
-            ? await project.createDirectory({dir: folder + name})
-            : await project.write({path: folder + name, text: "", mode: "create"});
-          if (!ok) { v.notice = `“${name}” could not be made here`; return; }
-          if (folder && !v.open.includes(folder)) v.open = [...v.open, ...ancestors(folder).filter((f) => !v.open.includes(f))];
-          const createdPath = folder + name + (kind === "folder" ? "/" : "");
-          v.naming = {path: createdPath, fresh: kind === "note", created: true};
-          recordUndo(v, {op: "create", kind, path: createdPath});
-          await rebuild(v);
-          return;
-        }
-        if (data.rename) {
-          const path = data.rename, typed = data.name;
-          const fresh = v.naming?.fresh && v.naming.path === path;
-          const wasCreated = v.naming?.created && v.naming.path === path;
-          let nowPath = path;
-          v.naming = null;
-          if (typeof typed === "string" && typed !== split(path)[0]) {
-            const to = parent(path) + typed + split(path)[1] + (path.endsWith("/") ? "/" : "");
-            if (BAD_NAME.test(typed)) v.notice = "A name cannot be empty, begin with a dot, or have / or : in it";
-            else if (!(await project.move({from: path, to}))) v.notice = `“${typed}” is already here`;
-            else {
-              nowPath = to;
-              v.open = carry(v.open, path, to);
-              const top = v.undo.at(-1);
-              if (wasCreated && top?.op === "create" && top.path === path) top.path = to;
-              else recordUndo(v, {op: "rename", from: path, to});
-            }
-          }
-          if (fresh) await mardo.openFile({root: v.root, path: nowPath, window: "new"});
-          await rebuild(v);
-          return;
-        }
-        if (data.move) {
-          const to = data.to ?? "";
-          const moved = [];
-          for (const path of outermost(data.move)) {
-            const there = to + nameOf(path) + (path.endsWith("/") ? "/" : "");
-            if (parent(path) === to) continue;
-            if (path.endsWith("/") && to.startsWith(path)) v.notice = "A folder cannot be moved into itself";
-            else if (!(await project.move({from: path, to: there}))) v.notice = `“${nameOf(path)}” is already in ${to ? nameOf(to) : v.title}`;
-            else { v.open = carry(v.open, path, there); moved.push({from: path, to: there}); }
-          }
-          if (moved.length) recordUndo(v, {op: "move", moves: moved});
-          await rebuild(v);
-          return;
-        }
-        if (data.copy) {
-          const path = data.copy;
-          const text = isFolder(path) ? null : await project.read({path, range: "all"});
-          if (text === null) { v.notice = "Only a text file can be duplicated"; return; }
-          const [base, ext] = split(path), name = await freeName(project, parent(path), base, ext);
-          if (!(await project.write({path: parent(path) + name, text, mode: "create"}))) v.notice = `“${name}” could not be made here`;
-          await rebuild(v);
-          return;
-        }
-        if (data.trash) {
-          const gone = [];
-          for (const path of outermost(data.trash)) {
-            if (await project.trash({path})) gone.push(path);
-          }
-          if (gone.length) v.notice = gone.length === 1 ? `“${nameOf(gone[0])}” is in the Trash` : `${gone.length} items are in the Trash`;
-          await rebuild(v);
-          return;
-        }
         if (data.pick) {
           v.pick = {paths: data.pick, ...(await listPlaces(project))};
           return;
         }
-        if (data.finder) {
-          await mardo.revealInFileManager({root: v.root, path: data.finder.replace(/\/$/, "")});
+        if (data.undo) { await runExclusive(v, () => runUndo(v, project)); return; }
+        if (data.redo) { await runExclusive(v, () => runRedo(v, project)); return; }
+        if (data.make) {
+          await runExclusive(v, () => createEntry(v, project, data.make === "folder" ? "folder" : "note", data.in ?? ""));
+          return;
+        }
+        if (data.rename) {
+          await runExclusive(v, async () => {
+            const path = data.rename, typed = data.name;
+            const fresh = v.naming?.fresh && v.naming.path === path;
+            const wasCreated = v.naming?.created && v.naming.path === path;
+            let nowPath = path;
+            v.naming = null;
+            if (typeof typed === "string" && typed !== split(path)[0]) {
+              const to = parent(path) + typed + split(path)[1] + (path.endsWith("/") ? "/" : "");
+              if (BAD_NAME.test(typed)) v.notice = "A name cannot be empty, begin with a dot, or have / or : in it";
+              else if (!(await project.move({from: path, to}))) v.notice = `“${typed}” is already here`;
+              else {
+                nowPath = to;
+                v.open = carry(v.open, path, to);
+                const top = v.undo.at(-1);
+                if (wasCreated && top?.op === "create" && top.path === path) top.path = to;
+                else recordUndo(v, {op: "rename", from: path, to});
+              }
+            }
+            if (fresh) await mardo.openFile({root: v.root, path: nowPath, window: "new"});
+            await rebuild(v);
+          });
+          return;
+        }
+        if (data.move) {
+          await runExclusive(v, () => movePaths(v, project, data.move, data.to ?? ""));
+          return;
+        }
+        if (data.copy) {
+          await runExclusive(v, async () => {
+            const path = data.copy;
+            const text = isFolder(path) ? null : await project.read({path, range: "all"});
+            if (text === null) { v.notice = "Only a text file can be duplicated"; return; }
+            const [base, ext] = split(path), name = await freeName(project, parent(path), base, ext);
+            if (!(await project.write({path: parent(path) + name, text, mode: "create"}))) {
+              v.notice = `“${name}” could not be made here`;
+            }
+            await rebuild(v);
+          });
+          return;
+        }
+        if (data.trash) {
+          await runExclusive(v, async () => {
+            const gone = [];
+            for (const path of outermost(data.trash)) {
+              if (await project.trash({path})) gone.push(path);
+            }
+            if (gone.length) {
+              v.notice = gone.length === 1
+                ? `“${nameOf(gone[0])}” is in the Trash`
+                : `${gone.length} items are in the Trash`;
+            }
+            await rebuild(v);
+          });
           return;
         }
       },
@@ -596,7 +653,8 @@ export function onLoad({mardo, settings}) {
             data: {
               title: v.title, rows: v.rows, open: v.open, current: v.current, sort: v.sort,
               follow, confirm: settings.confirm, navigation: settings.navigation,
-              naming: v.naming?.path ?? null, shown: v.shown, notice: v.notice,
+              naming: v.naming?.path ?? null, namingSeq: v.namingSeq,
+              shown: v.shown, notice: v.notice, navSeq: v.navSeq,
             },
           });
         }

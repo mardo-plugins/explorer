@@ -11,14 +11,14 @@ mardo plugin install mardo.explorer
 ```
 
 **Or from Settings in Mardo:**
-1. Download `mardo.explorer-0.9.1.zip` from [Releases](https://github.com/mardo-plugins/explorer/releases).
+1. Download `mardo.explorer-0.9.2.zip` from [Releases](https://github.com/mardo-plugins/explorer/releases).
 2. Open **Mardo → Settings (`Cmd-,`) → Plugins**.
 3. Click **Install…** and select the downloaded `.zip`.
 
 **Direct release URL install:**
 
 ```sh
-mardo plugin install https://github.com/mardo-plugins/explorer/releases/download/v0.9.1/mardo.explorer-0.9.1.zip
+mardo plugin install https://github.com/mardo-plugins/explorer/releases/download/v0.9.2/mardo.explorer-0.9.2.zip
 ```
 
 ## Features

@@ -3,14 +3,13 @@
 // Architecture:
 //   - All input events (scroll, mouse, keyboard, drag, mardodata) mutate plain state `S` and set
 //     dirty bits via `mark(FLAG)`. No event handler touches the DOM directly.
-//   - `renderFrame()` runs strictly inside `requestAnimationFrame` as a read-only projection of `S`:
-//     one layout-read phase, then one pure DOM-write phase into a pre-allocated fixed ring pool of
-//     GPU-composited row slots (`transform: translate3d`, `contain: layout style paint`, shared SVG
-//     `<use>` sprites, pure CSS indent guides). Steady-state scrolling and arrow navigation allocate
-//     and remove zero DOM nodes.
-//   - Live browsing previews files read-only via `{preview: path}` (`mardo.previewFile`), coalesced
-//     to display frames with zero debounce lag; Return, double-click, or clicking the document pane
-//     promotes to a full editable document via `{open: path, focusEditor: true}`.
+//   - `renderFrame()` runs strictly inside a single `requestAnimationFrame` as a read-only
+//     projection of `S`: one layout-read phase, one pure DOM-write phase into a pre-allocated fixed
+//     ring pool of GPU-composited row slots (`transform: translate3d`, `contain: layout style paint`,
+//     shared SVG `<use>` sprites, pure CSS indent guides), and a post-paint preview flush.
+//   - Live browsing previews files read-only via `{preview, navSeq}` (`mardo.previewFile`),
+//     coalesced to display frames with monotonic Lamport `navSeq` preventing stale-data blink;
+//     Return, double-click, or clicking the document pane promotes to a full editable document.
 
 const item = document.querySelector('mardo-item[item^="explorer"]') ?? document.querySelector("mardo-item");
 const explorer = item.querySelector(".explorer");
@@ -55,8 +54,14 @@ const tool = (name, title) => make("button", {innerHTML: icon(name), title, clas
 const isFolder = (path) => path.endsWith("/");
 const parent = (path) => path.replace(/[^/]+\/?$/, "");
 const fullName = (path) => path.slice(parent(path).length).replace(/\/$/, "");
-const split = (path) => { const name = fullName(path), dot = isFolder(path) ? -1 : name.lastIndexOf("."); return dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""]; };
-const linkLabel = (path) => (isFolder(path) || !MARKDOWN.test(path) ? fullName(path) : fullName(path).replace(MARKDOWN, ""));
+const split = (path) => {
+  const name = fullName(path), dot = isFolder(path) ? -1 : name.lastIndexOf(".");
+  return dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+};
+const linkLabel = (path) => {
+  const name = fullName(path);
+  return isFolder(path) ? name : name.replace(MARKDOWN, "");
+};
 const depth = (row) => (row.in ?? row).split("/").length - (typeof row === "string" && isFolder(row) ? 2 : 1);
 
 // Static DOM shell (built once at init; zero allocations on steady-state scroll or navigation).
@@ -91,6 +96,7 @@ explorer.append(
 const S = {
   title: "",
   rows: [],
+  rowIndex: new Map(), // string row path → index in `S.rows` (O(1) lookups)
   openSet: new Set(),
   current: "",
   sort: "name",
@@ -106,35 +112,33 @@ const S = {
   scrollTarget: -1,    // pending row index to bring into view
 };
 
-let namedFromPlugin = null;
+let namedSeqFromPlugin = 0;
+let namedPathFromPlugin = null;
 let shownFromPlugin = null;
 let pendingSelect = null;
 let dragged = [];
 let pendingPreviewPath = null;
-let previewFrameId = 0;
+let localNavSeq = 0;
+let localNavPath = null;
 
 function cancelPreview() {
   pendingPreviewPath = null;
-  if (previewFrameId) { cancelAnimationFrame(previewFrameId); previewFrameId = 0; }
 }
 function previewFile(path) {
   if (!path || isFolder(path)) return;
-  if (S.current !== path) { S.current = path; mark(DIRTY_SLOTS); }
+  localNavSeq++;
+  localNavPath = path;
+  if (S.current !== path) { S.current = path; }
   pendingPreviewPath = path;
-  if (!previewFrameId) {
-    previewFrameId = requestAnimationFrame(() => {
-      previewFrameId = 0;
-      const target = pendingPreviewPath;
-      pendingPreviewPath = null;
-      if (target) send({preview: target});
-    });
-  }
+  mark(DIRTY_SLOTS);
 }
 function openFile(path, focusEditor) {
   cancelPreview();
   if (!path || isFolder(path)) return;
+  localNavSeq++;
+  localNavPath = path;
   if (S.current !== path) { S.current = path; mark(DIRTY_SLOTS); }
-  send({open: path, focusEditor: Boolean(focusEditor)});
+  send({open: path, focusEditor: Boolean(focusEditor), navSeq: localNavSeq});
 }
 function link(path) {
   const from = S.current.split("/").slice(0, -1), to = path.replace(/\/$/, "").split("/");
@@ -144,7 +148,7 @@ function link(path) {
 }
 const targets = (path) => (S.chosen.has(path) ? [...S.chosen] : [path]);
 
-// ---- Fixed pre-allocated slot pool + 120 Hz read-only game render loop ----
+// ---- Fixed pre-allocated slot pool + single-rAF 120 Hz read-only game render loop ----
 
 const DIRTY_HEADER   = 1;
 const DIRTY_HEIGHT   = 2;
@@ -228,10 +232,9 @@ function mark(bits) {
   if (!rafId) rafId = requestAnimationFrame(renderFrame);
 }
 
-function computeRowClass(entry, isOpen) {
+function computeRowClass(entry, folder, isOpen, isMd) {
   if (typeof entry !== "string") return "row note";
-  const folder = isFolder(entry);
-  const kind = folder ? (isOpen ? "folder open" : "folder") : (MARKDOWN.test(entry) ? "file md" : "file other");
+  const kind = folder ? (isOpen ? "folder open" : "folder") : (isMd ? "file md" : "file other");
   let cls = `row ${kind}`;
   if (entry === S.current) cls += " current";
   if (entry === S.cursor) cls += " cursor";
@@ -294,19 +297,24 @@ function renderFrame() {
 
   const rangeChanged = first !== renderedFirst || last !== renderedLast;
   if ((mask & DIRTY_SLOTS) || rangeChanged) {
+    const prevPoolLen = pool.length;
     ensurePool(neededPool);
     const P = pool.length;
+    const forceSlotUpdate = Boolean(mask & DIRTY_SLOTS) || (P !== prevPoolLen);
     for (let i = first; i < last; i++) {
       const slot = pool[i % P];
       const entry = S.rows[i];
+      if (!forceSlotUpdate && !slot.hidden && slot.index === i && slot.entry === entry) continue;
+
       const isStr = typeof entry === "string";
       const folder = isStr && isFolder(entry);
       const isOpen = folder && S.openSet.has(entry);
+      const isMd = isStr && !folder && MARKDOWN.test(entry);
       const d = depth(entry);
       const y = i * ROW;
-      const cls = computeRowClass(entry, isOpen);
+      const cls = computeRowClass(entry, folder, isOpen, isMd);
       const text = isStr ? fullName(entry) : entry.note;
-      const glyph = !isStr ? "" : folder ? (isOpen ? "#g-dirOpen" : "#g-dir") : (MARKDOWN.test(entry) ? "#g-md" : IMAGE.test(entry) ? "#g-image" : "#g-file");
+      const glyph = !isStr ? "" : folder ? (isOpen ? "#g-dirOpen" : "#g-dir") : (isMd ? "#g-md" : IMAGE.test(entry) ? "#g-image" : "#g-file");
       const drag = isStr && !(S.naming && S.naming.path === entry);
       const pathVal = isStr ? entry : "";
 
@@ -323,10 +331,11 @@ function renderFrame() {
     }
     for (let k = 0; k < P; k++) {
       const slot = pool[k];
-      if (!slot.hidden && (slot.index < first || slot.index >= last)) {
+      if (!slot.hidden && (slot.index < first || slot.index >= last || (slot.index % P) !== k)) {
         slot.el.hidden = true;
         slot.hidden = true;
         slot.index = -1;
+        slot.entry = null;
       }
     }
     renderedFirst = first;
@@ -335,7 +344,7 @@ function renderFrame() {
 
   if ((mask & DIRTY_RENAME) || (S.naming && (mask & DIRTY_SLOTS))) {
     const activeNaming = S.naming;
-    const idx = activeNaming ? S.rows.indexOf(activeNaming.path) : -1;
+    const idx = activeNaming ? (S.rowIndex.get(activeNaming.path) ?? -1) : -1;
     if (activeNaming && idx >= 0) {
       const d = depth(activeNaming.path);
       renameWrap.style.transform = `translate3d(0,${idx * ROW}px,0)`;
@@ -353,6 +362,13 @@ function renderFrame() {
     }
   }
 
+  // Phase 3 — Flush coalesced live preview AFTER row highlight has painted on this frame.
+  if (pendingPreviewPath) {
+    const target = pendingPreviewPath;
+    pendingPreviewPath = null;
+    send({preview: target, navSeq: localNavSeq});
+  }
+
   frameTimes[frameWriteIdx] = performance.now() - t0;
   frameWriteIdx = (frameWriteIdx + 1) & 63;
   frameCount++;
@@ -364,41 +380,54 @@ function fresh() {
   const d = item.data;
   if (!d) return;
   const rows = d.rows ?? [];
-  const there = new Set(rows);
+  const rowIndex = new Map();
+  for (let i = 0; i < rows.length; i++) {
+    if (typeof rows[i] === "string") rowIndex.set(rows[i], i);
+  }
   S.title = d.title ?? "";
   S.rows = rows;
+  S.rowIndex = rowIndex;
   S.openSet = new Set(d.open ?? []);
-  S.current = d.current ?? "";
+  const serverNavSeq = typeof d.navSeq === "number" ? d.navSeq : 0;
+  if (serverNavSeq >= localNavSeq || !localNavPath || !rowIndex.has(localNavPath)) {
+    localNavPath = null;
+    S.current = d.current ?? "";
+  }
   S.sort = d.sort ?? "name";
   S.follow = Boolean(d.follow);
   S.confirm = Boolean(d.confirm);
   S.navigation = d.navigation ?? "Live preview (Apple Notes)";
   S.notice = d.notice ?? "";
 
-  if (pendingSelect && there.has(pendingSelect)) {
-    S.cursor = S.anchor = pendingSelect;
-    S.chosen.clear();
-    S.chosen.add(pendingSelect);
+  if (pendingSelect) {
+    if (rowIndex.has(pendingSelect)) {
+      S.cursor = S.anchor = pendingSelect;
+      S.chosen.clear();
+      S.chosen.add(pendingSelect);
+    }
     pendingSelect = null;
   }
-  for (const path of [...S.chosen]) if (!there.has(path)) S.chosen.delete(path);
-  if (S.cursor && !there.has(S.cursor)) S.cursor = null;
+  for (const path of [...S.chosen]) if (!rowIndex.has(path)) S.chosen.delete(path);
+  if (S.cursor && !rowIndex.has(S.cursor)) S.cursor = null;
+  if (S.anchor && !rowIndex.has(S.anchor)) S.anchor = null;
 
-  if (d.naming !== namedFromPlugin) {
-    namedFromPlugin = d.naming;
-    if (namedFromPlugin && there.has(namedFromPlugin)) {
-      const initial = split(namedFromPlugin)[0];
-      S.naming = {path: namedFromPlugin, value: initial, initial};
-      S.cursor = S.anchor = namedFromPlugin;
+  const incomingSeq = typeof d.namingSeq === "number" ? d.namingSeq : namedSeqFromPlugin;
+  if (d.naming !== namedPathFromPlugin || incomingSeq !== namedSeqFromPlugin) {
+    namedPathFromPlugin = d.naming ?? null;
+    namedSeqFromPlugin = incomingSeq;
+    if (namedPathFromPlugin && rowIndex.has(namedPathFromPlugin)) {
+      const initial = split(namedPathFromPlugin)[0];
+      S.naming = {path: namedPathFromPlugin, value: initial, initial};
+      S.cursor = S.anchor = namedPathFromPlugin;
       S.chosen.clear();
-      S.chosen.add(namedFromPlugin);
-      S.scrollTarget = rows.indexOf(namedFromPlugin);
+      S.chosen.add(namedPathFromPlugin);
+      S.scrollTarget = rowIndex.get(namedPathFromPlugin);
     }
   }
-  if (S.naming && !there.has(S.naming.path)) S.naming = null;
+  if (S.naming && !rowIndex.has(S.naming.path)) S.naming = null;
   if (d.shown !== shownFromPlugin) {
     shownFromPlugin = d.shown;
-    if (!pendingPreviewPath) S.scrollTarget = rows.indexOf(S.current);
+    if (!pendingPreviewPath) S.scrollTarget = rowIndex.get(S.current) ?? -1;
   }
   mark(DIRTY_ALL);
 }
@@ -409,7 +438,7 @@ function rename(path) {
   closeMenu();
   const initial = split(path)[0];
   S.naming = {path, value: initial, initial};
-  S.scrollTarget = S.rows.indexOf(path);
+  S.scrollTarget = S.rowIndex.get(path) ?? -1;
   mark(DIRTY_SLOTS | DIRTY_RENAME);
 }
 
@@ -422,9 +451,6 @@ function finish(keep) {
     : path;
   S.naming = null;
   pendingSelect = nextPath;
-  S.cursor = S.anchor = nextPath;
-  S.chosen.clear();
-  S.chosen.add(nextPath);
   send(keep ? {rename: path, name: trimmed} : {rename: path});
   explorer.focus({preventScroll: true});
   mark(DIRTY_SLOTS | DIRTY_RENAME);
@@ -432,8 +458,8 @@ function finish(keep) {
 
 renameInput.addEventListener("input", () => { if (S.naming) S.naming.value = renameInput.value; });
 renameInput.addEventListener("keydown", (e) => {
-  if (e.key === "Enter") finish(true);
-  else if (e.key === "Escape") finish(false);
+  if (e.key === "Enter") { e.preventDefault(); finish(true); }
+  else if (e.key === "Escape") { e.preventDefault(); finish(false); }
   else if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "z" && S.naming && renameInput.value === S.naming.initial) {
     S.naming = null;
     send({undo: true});
@@ -537,12 +563,12 @@ list.addEventListener("click", (e) => {
     if (!S.chosen.delete(path)) S.chosen.add(path);
     S.anchor = S.cursor = path;
     explorer.focus({preventScroll: true});
-  } else if (e.shiftKey && S.anchor) {
+  } else if (e.shiftKey && S.anchor && S.rowIndex.has(S.anchor)) {
     e.preventDefault();
     e.stopPropagation();
-    const [a, b] = [S.rows.indexOf(S.anchor), S.rows.indexOf(path)].sort((x, y) => x - y);
+    const [a, b] = [S.rowIndex.get(S.anchor), S.rowIndex.get(path)].sort((x, y) => x - y);
     S.chosen.clear();
-    for (const entry of S.rows.slice(a, b + 1)) if (typeof entry === "string") S.chosen.add(entry);
+    for (let i = a; i <= b; i++) if (typeof S.rows[i] === "string") S.chosen.add(S.rows[i]);
     S.cursor = path;
     explorer.focus({preventScroll: true});
   } else {
@@ -618,9 +644,15 @@ document.addEventListener("keydown", (e) => {
   if (!ask.hidden && e.key !== "Escape") return;
   if (e.key === "Enter" && e.target?.closest?.("button")) return;
 
-  const at = S.rows.indexOf(S.cursor ?? S.current);
-  const entry = typeof S.rows[at] === "string" ? S.rows[at] : null;
-  const move = (to, fromArrows = false) => {
+  const activeKey = S.cursor ?? S.current;
+  const at = activeKey ? (S.rowIndex.get(activeKey) ?? -1) : -1;
+  const entry = at >= 0 && typeof S.rows[at] === "string" ? S.rows[at] : null;
+  const move = (start, step, fromArrows = false) => {
+    let to = start;
+    while (to >= 0 && to < S.rows.length && typeof S.rows[to] !== "string") {
+      if (!step) return;
+      to += step;
+    }
     if (to < 0 || to >= S.rows.length || typeof S.rows[to] !== "string") return;
     if (document.activeElement !== explorer) explorer.focus({preventScroll: true});
     S.cursor = S.anchor = S.rows[to];
@@ -641,13 +673,15 @@ document.addEventListener("keydown", (e) => {
     if (!ask.hidden) { ask.hidden = true; explorer.focus({preventScroll: true}); }
     S.chosen.clear();
     mark(DIRTY_SLOTS);
-  } else if (e.key === "ArrowDown") move(at < 0 ? 0 : at + 1, true);
-  else if (e.key === "ArrowUp") move(at < 0 ? S.rows.length - 1 : at - 1, true);
+  } else if (e.key === "ArrowDown") move(at < 0 ? 0 : at + 1, 1, true);
+  else if (e.key === "ArrowUp") move(at < 0 ? S.rows.length - 1 : at - 1, -1, true);
   else if (e.key === "ArrowRight" && entry && isFolder(entry) && !S.openSet.has(entry)) send({toggle: entry});
-  else if (e.key === "ArrowRight" && entry && isFolder(entry) && S.openSet.has(entry) && typeof S.rows[at + 1] === "string" && S.rows[at + 1].startsWith(entry)) move(at + 1, true);
+  else if (e.key === "ArrowRight" && entry && isFolder(entry) && S.openSet.has(entry) && typeof S.rows[at + 1] === "string" && S.rows[at + 1].startsWith(entry)) move(at + 1, 1, true);
   else if (e.key === "ArrowLeft" && entry && isFolder(entry) && S.openSet.has(entry)) send({toggle: entry});
-  else if (e.key === "ArrowLeft" && entry) move(S.rows.indexOf(parent(entry)), false);
-  else if (e.key === "Enter" && entry && isFolder(entry)) send({toggle: entry});
+  else if (e.key === "ArrowLeft" && entry) {
+    const parentIdx = S.rowIndex.get(parent(entry));
+    if (parentIdx !== undefined) move(parentIdx, 0, false);
+  } else if (e.key === "Enter" && entry && isFolder(entry)) send({toggle: entry});
   else if (e.key === "Enter" && entry) openFile(entry, true);
   else if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "z") {
     closeMenu();
