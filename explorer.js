@@ -584,9 +584,12 @@ list.addEventListener("click", (e) => {
       e.stopPropagation();
       if (S.navigation === "Focus editor on click (Obsidian)") {
         openFile(path, true);
-      } else {
+      } else if (S.navigation === "Live preview (Apple Notes)") {
         explorer.focus({preventScroll: true});
         previewFile(path);
+      } else {
+        cancelPreview();
+        explorer.focus({preventScroll: true});
       }
     }
   }

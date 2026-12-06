@@ -437,7 +437,7 @@ export function onLoad({mardo, settings}) {
         for (const v of views.values()) {
           if (v.root !== root || !v.rows) continue;
           const showing = new Set(["", ...v.open]);
-          if (paths.some((p) => showing.has(parent(p)))) await rebuild(v);
+          if (paths.some((p) => p === "./" || showing.has(parent(p)))) await rebuild(v);
           else syncCurrent(v);
         }
       },
