@@ -2,23 +2,19 @@
 
 Your project's files as a native sidebar tree in [Mardo](https://mardo.app) — built on a zero-allocation 120 Hz render loop with live Markdown & image preview, Apple Notes / VS Code / Obsidian navigation modes, `mardo <folder>` launch support, and full file management.
 
-## Install
+## Install (requires Mardo 1.2.0+)
 
-**One-command CLI install** (hot-reloads into running Mardo):
+**One-click install:** Open **[mardo.app/plugins](https://mardo.app/plugins/)** and click **Install in Mardo**.
+
+**Or from Settings in Mardo (no Terminal needed):**
+
+1. Download [`mardo.explorer-0.9.3.zip`](https://github.com/mardo-plugins/explorer/releases/download/v0.9.3/mardo.explorer-0.9.3.zip) (or from [Releases](https://github.com/mardo-plugins/explorer/releases)).
+2. Open **Mardo → Settings (`⌘,`) → Plugins → Install…** and select the downloaded `.zip` (or the unzipped `mardo.explorer.mardoplugin` folder if Safari unpacked it).
+
+**Or via Terminal** (requires **Mardo → Use Mardo from Terminal…** installed; check `mardo --version` prints `1.2.0` or newer):
 
 ```sh
 mardo plugin install mardo.explorer
-```
-
-**Or from Settings in Mardo:**
-1. Download `mardo.explorer-0.9.2.zip` from [Releases](https://github.com/mardo-plugins/explorer/releases).
-2. Open **Mardo → Settings (`Cmd-,`) → Plugins**.
-3. Click **Install…** and select the downloaded `.zip`.
-
-**Direct release URL install:**
-
-```sh
-mardo plugin install https://github.com/mardo-plugins/explorer/releases/download/v0.9.2/mardo.explorer-0.9.2.zip
 ```
 
 ## Features
