@@ -545,6 +545,12 @@ export function onLoad({mardo, settings}) {
           }
           return;
         }
+        if (data.hide) {
+          userOpen = false;
+          v.folderPinned = false;
+          await mardo.storage({mode: "write", key: "open", value: false});
+          return;
+        }
         if (data.finder) {
           await mardo.revealInFileManager({root: v.root, path: data.finder.replace(/\/$/, "")});
           return;

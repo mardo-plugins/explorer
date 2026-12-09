@@ -2,7 +2,7 @@
   "api": 1,
   "id": "mardo.explorer",
   "name": "File Explorer",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "main": "main.js",
   "scope": "app",
   "folders": true,
@@ -14,7 +14,7 @@
     {"id": "new-note", "title": "New Note"}
   ],
   "settings": [
-    {"id": "open", "title": "Open sidebar", "type": "choice", "choices": ["Only when I open it", "In Git or Obsidian projects", "Always"], "default": "Only when I open it"},
+    {"id": "open", "title": "Open sidebar (toggle: ⌃⌥⌘E)", "type": "choice", "choices": ["Always", "In Git or Obsidian projects", "Only when I open it"], "default": "Always"},
     {"id": "navigation", "title": "Sidebar navigation", "type": "choice", "choices": ["Live preview (Apple Notes)", "Select then Enter (VS Code)", "Focus editor on click (Obsidian)"], "default": "Live preview (Apple Notes)"},
     {"id": "side", "title": "Sidebar position", "type": "choice", "choices": ["Left", "Right"], "default": "Left"},
     {"id": "confirm", "title": "Ask before moving files to the Trash", "type": "boolean", "default": true},

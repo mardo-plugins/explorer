@@ -31,6 +31,7 @@ const ICONS = {
   follow: "M12 6a6 6 0 1 0 0 12a6 6 0 1 0 0-12M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M12 11.75v.5",
   open: "M7 9.5l5-5 5 5M7 14.5l5 5 5-5",
   close: "M7 4.5l5 4.5 5-4.5M7 19.5l5-4.5 5 4.5",
+  hide: "M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5zM9 3v18",
 };
 
 const SPRITE_SVG = `<svg class="sprite" aria-hidden="true" width="0" height="0"><defs>
@@ -74,6 +75,7 @@ const tools = {
   sort: tool("sort", "Change sort order"),
   follow: tool("follow", "Auto-reveal this file"),
   all: tool("open", "Expand all"),
+  hide: tool("hide", "Hide File Explorer (⌃⌥⌘E)"),
 };
 const noticeEl = make("div", {className: "notice", hidden: true});
 const renameInput = make("input", {className: "rename-input", spellcheck: false});
@@ -536,6 +538,7 @@ tools.note.addEventListener("click", () => send({make: "note", in: ""}));
 tools.folder.addEventListener("click", () => send({make: "folder", in: ""}));
 tools.follow.addEventListener("click", () => send({follow: !S.follow}));
 tools.all.addEventListener("click", () => send({all: !S.openSet.size}));
+tools.hide.addEventListener("click", () => send({hide: true}));
 tools.sort.addEventListener("click", (e) => {
   const at = tools.sort.getBoundingClientRect();
   openMenu(SORTS.map(([order, text]) => [text, () => send({sort: order}), order === S.sort]), at.left, at.bottom + 4);

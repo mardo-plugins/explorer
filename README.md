@@ -10,7 +10,7 @@ Your project's files as a native sidebar tree in [Mardo](https://mardo.app) — 
 
 **Or from Settings in Mardo (no Terminal needed):**
 
-1. Download [`mardo.explorer-0.9.3.zip`](https://github.com/mardo-plugins/explorer/releases/download/v0.9.3/mardo.explorer-0.9.3.zip) (or from [Releases](https://github.com/mardo-plugins/explorer/releases)).
+1. Download [`mardo.explorer-0.9.4.zip`](https://github.com/mardo-plugins/explorer/releases/download/v0.9.4/mardo.explorer-0.9.4.zip) (or from [Releases](https://github.com/mardo-plugins/explorer/releases)).
 2. Open **Mardo → Settings (`⌘,`) → Plugins → Install…** and select the downloaded `.zip` (or the unzipped `mardo.explorer.mardoplugin` folder if Safari unpacked it).
 
 **Or via Terminal** (requires **Mardo → Use Mardo from Terminal…** installed; check `mardo --version` prints `1.2.0` or newer):
@@ -19,13 +19,20 @@ Your project's files as a native sidebar tree in [Mardo](https://mardo.app) — 
 mardo plugin install mardo.explorer
 ```
 
+## Show & Hide
+
+File Explorer opens automatically when you open a file or folder (you can switch it to **In Git or Obsidian projects** or **Only when I open it** in **Settings (`⌘,`) → Plugins → File Explorer**).
+
+- **Hide:** Click the **sidebar button** in the top-right corner of the Explorer header, or press **`⌃⌥⌘E`**.
+- **Show again:** Press **`⌃⌥⌘E`**, or open the Command Palette (**`⇧⌘K`**) and choose **Show or Hide File Explorer**.
+
 ## Features
 
 - **120 Hz zero-allocation game loop:** fixed pooled virtualized DOM rows positioned via `translate3d` with single-rAF dirty coalescing—stays butter-smooth on folders with thousands of files
 - **Zero-detach live preview:** arrow keys and single-clicks preview Markdown notes and native images instantly in the editor without stealing sidebar focus or leaking open documents (Apple Notes style by default; switch to VS Code or Obsidian navigation modes in Settings)
 - **Open folders directly:** run `mardo /path/to/folder` or drop a folder onto Mardo to open it straight into File Explorer (`folders: true`)
 - **Clear file extensions & Markdown highlights:** displays real filenames and extensions clearly with subtle Markdown icons
-- **Header actions:** New Note, New Folder, Sort (6 orders), Auto-reveal current file, Expand / Collapse all
+- **Header actions:** New Note, New Folder, Sort (6 orders), Auto-reveal current file, Expand / Collapse all, and Hide sidebar (`⌃⌥⌘E`)
 - **Full file management:** inline rename (`F2` or context menu), duplicate, drag-and-drop move, folder picker move, move to Trash (`Delete` / `Cmd-Delete`), Reveal in Finder, Copy path, Option/Shift multi-select
 - **Finder-style Undo / Redo:** `Cmd-Z` / `Cmd-Shift-Z` when the sidebar is focused undoes/redoes new empty folders, new empty notes, renames, and moves (protects non-empty folders and notes)
 - **Left or Right sidebar:** switch live in **Settings → Plugins → File Explorer → Sidebar position**
