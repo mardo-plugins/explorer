@@ -2,6 +2,8 @@
 
 Your project's files as a native sidebar tree in [Mardo](https://mardo.app) — built on a zero-allocation 120 Hz render loop with live Markdown & image preview, Apple Notes / VS Code / Obsidian navigation modes, `mardo <folder>` launch support, and full file management.
 
+![File Explorer sidebar in Mardo showing nested project folders and Markdown files beside a live-previewed document with a native callout and Mermaid diagram](screenshots/preview.png)
+
 ## Install (requires Mardo 1.2.0+)
 
 **One-click install:** Open **[mardo.app/plugins](https://mardo.app/plugins/)** and click **Install in Mardo**.
