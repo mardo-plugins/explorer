@@ -112,6 +112,8 @@ const S = {
   naming: null,        // {path, value, initial}
   dropAt: null,
   scrollTarget: -1,    // pending row index to bring into view
+  scrollCenter: false, // center revealed file in viewport rather than pinning to bottom edge
+  scrollRetries: 0,
 };
 
 let namedSeqFromPlugin = 0;
@@ -253,25 +255,71 @@ function renderFrame() {
   dirty = 0;
 
   // Phase 1 — Read layout once (zero interleaved writes).
-  let scrollTop = list.scrollTop;
-  const viewportH = list.clientHeight || 560;
   const rowCount = S.rows.length;
+  const totalH = rowCount * ROW;
+  const measuredH = list.clientHeight;
+  const viewportH = measuredH > 0 ? measuredH : 560;
+  const maxScroll = Math.max(0, totalH - viewportH);
+  let scrollTop = Math.max(0, Math.min(maxScroll, list.scrollTop));
 
   let nextScrollTop = -1;
+  let pendingTarget = -1;
+  let pendingCenter = false;
   if (S.scrollTarget >= 0 && S.scrollTarget < rowCount) {
-    const top = S.scrollTarget * ROW;
-    if (top < scrollTop) nextScrollTop = top;
-    else if (top + ROW > scrollTop + viewportH) nextScrollTop = top + ROW - viewportH;
+    if (measuredH > 0) {
+      pendingTarget = S.scrollTarget;
+      pendingCenter = S.scrollCenter;
+      const top = pendingTarget * ROW;
+      if (pendingCenter) {
+        if (top < scrollTop || top + ROW > scrollTop + viewportH) {
+          nextScrollTop = Math.max(0, Math.min(maxScroll, top - Math.floor((viewportH - ROW) * 0.35)));
+        }
+      } else {
+        if (top < scrollTop) nextScrollTop = top;
+        else if (top + ROW > scrollTop + viewportH) nextScrollTop = Math.max(0, Math.min(maxScroll, top + ROW - viewportH));
+      }
+      S.scrollTarget = -1;
+      S.scrollCenter = false;
+      if (nextScrollTop >= 0) scrollTop = nextScrollTop;
+    }
+  } else if (S.scrollTarget >= rowCount) {
     S.scrollTarget = -1;
-    if (nextScrollTop >= 0) scrollTop = nextScrollTop;
+    S.scrollCenter = false;
+    S.scrollRetries = 0;
+  }
+
+  // Phase 2 — Pure write pass (read-only over S).
+  // Container height MUST be updated before list.scrollTop so WebKit never
+  // clamps a programmatic scroll against a stale 0px or smaller box height.
+  if (totalH !== lastBoxHeight) {
+    box.style.height = `${totalH}px`;
+    lastBoxHeight = totalH;
+  }
+
+  if (nextScrollTop >= 0) {
+    list.scrollTop = nextScrollTop;
+    const landed = list.scrollTop;
+    if (Math.abs(landed - nextScrollTop) > ROW) {
+      // Scroll container has not committed layout yet; paint rows matching the
+      // actual scrollTop (never a blank gap) and retry on the next frame.
+      scrollTop = Math.max(0, Math.min(maxScroll, landed));
+      if (S.scrollRetries < 4) {
+        S.scrollTarget = pendingTarget;
+        S.scrollCenter = pendingCenter;
+        S.scrollRetries++;
+        mark(DIRTY_VIEWPORT);
+      } else {
+        S.scrollRetries = 0;
+      }
+    } else {
+      scrollTop = landed;
+      S.scrollRetries = 0;
+    }
   }
 
   const first = Math.max(0, Math.floor(scrollTop / ROW) - EXTRA);
   const last = Math.min(rowCount, Math.ceil((scrollTop + viewportH) / ROW) + EXTRA);
   const neededPool = Math.max(16, Math.ceil(viewportH / ROW) + EXTRA * 2 + 4);
-
-  // Phase 2 — Pure write pass (read-only over S).
-  if (nextScrollTop >= 0) list.scrollTop = nextScrollTop;
 
   if (mask & DIRTY_HEADER) {
     if (S.title !== lastTitle) { titleEl.textContent = S.title; lastTitle = S.title; }
@@ -286,14 +334,6 @@ function renderFrame() {
       noticeEl.textContent = S.notice;
       noticeEl.hidden = !S.notice;
       lastNotice = S.notice;
-    }
-  }
-
-  if (mask & DIRTY_HEIGHT) {
-    const h = rowCount * ROW;
-    if (h !== lastBoxHeight) {
-      box.style.height = `${h}px`;
-      lastBoxHeight = h;
     }
   }
 
@@ -424,12 +464,18 @@ function fresh() {
       S.chosen.clear();
       S.chosen.add(namedPathFromPlugin);
       S.scrollTarget = rowIndex.get(namedPathFromPlugin);
+      S.scrollCenter = false;
+      S.scrollRetries = 0;
     }
   }
   if (S.naming && !rowIndex.has(S.naming.path)) S.naming = null;
   if (d.shown !== shownFromPlugin) {
     shownFromPlugin = d.shown;
-    if (!pendingPreviewPath) S.scrollTarget = rowIndex.get(S.current) ?? -1;
+    if (!pendingPreviewPath) {
+      S.scrollTarget = rowIndex.get(S.current) ?? -1;
+      S.scrollCenter = true;
+      S.scrollRetries = 0;
+    }
   }
   mark(DIRTY_ALL);
 }
@@ -441,6 +487,8 @@ function rename(path) {
   const initial = split(path)[0];
   S.naming = {path, value: initial, initial};
   S.scrollTarget = S.rowIndex.get(path) ?? -1;
+  S.scrollCenter = false;
+  S.scrollRetries = 0;
   mark(DIRTY_SLOTS | DIRTY_RENAME);
 }
 
@@ -665,6 +713,8 @@ document.addEventListener("keydown", (e) => {
     S.chosen.clear();
     S.chosen.add(S.cursor);
     S.scrollTarget = to;
+    S.scrollCenter = false;
+    S.scrollRetries = 0;
     if (fromArrows && S.navigation === "Live preview (Apple Notes)" && !isFolder(S.cursor) && (MARKDOWN.test(S.cursor) || IMAGE.test(S.cursor))) {
       previewFile(S.cursor);
     } else {
@@ -701,5 +751,8 @@ document.addEventListener("keydown", (e) => {
 
 list.addEventListener("scroll", () => mark(DIRTY_VIEWPORT), {passive: true});
 addEventListener("resize", () => mark(DIRTY_VIEWPORT), {passive: true});
+if (typeof ResizeObserver === "function") {
+  new ResizeObserver(() => mark(DIRTY_VIEWPORT)).observe(list);
+}
 item.addEventListener("mardodata", fresh);
 fresh();
