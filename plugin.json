@@ -2,22 +2,30 @@
   "api": 1,
   "id": "mardo.explorer",
   "name": "File Explorer",
-  "version": "0.9.4",
+  "version": "0.9.5",
+  "minMardo": "1.2.0",
   "main": "main.js",
   "scope": "app",
   "folders": true,
   "description": "120 Hz native project tree with live Markdown & image preview, Apple Notes / VS Code / Obsidian navigation modes, folder CLI launch, and full file management.",
-  "permissions": ["files", "files:write"],
+  "permissions": ["files","files:write","clipboard"],
   "commands": [
-    {"id": "explorer", "title": "Show or Hide File Explorer", "key": "cmd-ctrl-alt-e"},
-    {"id": "reveal", "title": "Reveal This File in the Explorer"},
-    {"id": "new-note", "title": "New Note"}
+    {"id":"explorer","title":"Show or Hide File Explorer","key":"cmd-ctrl-alt-e"},
+    {"id":"reveal","title":"Reveal This File in the Explorer"},
+    {"id":"new-note","title":"New Note"},
+    {"id":"toggle-pin","title":"Pin or Unpin This Project File"},
+    {"id":"pinned-notes","title":"Jump to Pinned File or Folder"},
+    {"id":"browse-tags","title":"Browse Note Tags in Expanded Folders"},
+    {"id":"folder-note","title":"Open or Create Current Folder Note"}
   ],
   "settings": [
-    {"id": "open", "title": "Open sidebar (toggle: ⌃⌥⌘E)", "type": "choice", "choices": ["Always", "In Git or Obsidian projects", "Only when I open it"], "default": "Always"},
-    {"id": "navigation", "title": "Sidebar navigation", "type": "choice", "choices": ["Live preview (Apple Notes)", "Select then Enter (VS Code)", "Focus editor on click (Obsidian)"], "default": "Live preview (Apple Notes)"},
-    {"id": "side", "title": "Sidebar position", "type": "choice", "choices": ["Left", "Right"], "default": "Left"},
-    {"id": "confirm", "title": "Ask before moving files to the Trash", "type": "boolean", "default": true},
-    {"id": "where", "title": "New notes go in", "type": "choice", "choices": ["The project's top folder", "The document's folder"], "default": "The project's top folder"}
+    {"id":"open","title":"Open sidebar (toggle: ⌃⌥⌘E)","type":"choice","choices":["Always","In Git or Obsidian projects","Only when I open it"],"default":"Always"},
+    {"id":"navigation","title":"Sidebar navigation","type":"choice","choices":["Live preview (Apple Notes)","Select then Enter (VS Code)","Focus editor on click (Obsidian)"],"default":"Live preview (Apple Notes)"},
+    {"id":"side","title":"Sidebar position","type":"choice","choices":["Left","Right"],"default":"Left"},
+    {"id":"confirm","title":"Ask before moving files to the Trash","type":"boolean","default":true},
+    {"id":"showHiddenFiles","title":"Show hidden files and folders","type":"boolean","default":false},
+    {"id":"where","title":"New notes go in","type":"choice","choices":["The project's top folder","The document's folder"],"default":"The project's top folder"},
+    {"id":"noteDetails","title":"Index expanded notes for word counts, tasks and excerpts","type":"boolean","default":true},
+    {"id":"guardLinks","title":"Warn before breaking indexed links","type":"boolean","default":true}
   ]
 }

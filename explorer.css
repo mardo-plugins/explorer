@@ -96,6 +96,17 @@ mardo-item[item^="explorer"] {
   opacity: 0.85;
 }
 
+.explorer .filter {
+  margin: 3px 10px 6px;
+  min-width: 0;
+  padding: 4px 7px;
+  border: 1px solid var(--mardo-border);
+  border-radius: 6px;
+  color: inherit;
+  background: var(--mardo-background);
+  font: 12px var(--mardo-font);
+}
+
 /* Notice banner */
 .explorer .notice {
   flex: none;
@@ -459,4 +470,47 @@ mardo-item[item^="explorer"] {
 
 .explorer [hidden] {
   display: none;
+}
+
+.explorer .recent {
+  flex: none;
+  margin: 0 8px 4px;
+  border-bottom: 1px solid var(--mardo-border);
+  color: var(--mardo-muted);
+  font-size: 11.5px;
+}
+.explorer .recent summary { cursor: pointer; padding-left: 4px; }
+.explorer .recent button:not([hidden]) {
+  width: 100%;
+  display: block;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 12px;
+  border-radius: 5px;
+  color: var(--mardo-text);
+}
+.explorer .recent button:hover { background: color-mix(in srgb, var(--mardo-accent) 10%, transparent); }
+
+.explorer .row.pinned > span::before {
+  content: "◆ ";
+  color: var(--mardo-accent);
+}
+.explorer .counts {
+  color: var(--mardo-muted);
+  font: 10px var(--mardo-font);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  max-width: 50%;
+  text-overflow: ellipsis;
+}
+.explorer .tag-filter {
+  color: var(--mardo-accent);
+  background: var(--mardo-highlight);
+  border: 0;
+  border-radius: 5px;
+  margin: 0 10px 4px;
+  text-align: left;
 }

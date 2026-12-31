@@ -11,6 +11,9 @@
 //     coalesced to display frames with monotonic Lamport `navSeq` preventing stale-data blink;
 //     Return, double-click, or clicking the document pane promotes to a full editable document.
 
+if (typeof document !== "undefined") mountExplorer(document, window, mardo);
+
+export function mountExplorer(document, window, mardo) {
 const item = document.querySelector('mardo-item[item^="explorer"]') ?? document.querySelector("mardo-item");
 const explorer = item.querySelector(".explorer");
 const send = (data) => mardo.send({id: item.getAttribute("item"), data});
@@ -20,6 +23,7 @@ const EXTRA = 8;
 const SORTS = [
   ["name", "File name (A to Z)"], ["name-desc", "File name (Z to A)"],
   ["modified", "Modified time (new to old)"], ["modified-asc", "Modified time (old to new)"],
+  ["order","Front matter · order (low first)"], ["date","Front matter · date (new first)"],
   ["created", "Created time (new to old)"], ["created-asc", "Created time (old to new)"],
 ];
 const MARKDOWN = /\.(md|markdown|mdown|mkd|mkdn|mdx|mdc|qmd|rmd|mdtext|mdtxt)$/i;
@@ -61,7 +65,10 @@ const split = (path) => {
 };
 const linkLabel = (path) => {
   const name = fullName(path);
-  return isFolder(path) ? name : name.replace(MARKDOWN, "");
+  return (isFolder(path) ? name : name.replace(MARKDOWN, ""))
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;")
+    .replace(/[\\[\]]/g, "\\$&");
 };
 const depth = (row) => (row.in ?? row).split("/").length - (typeof row === "string" && isFolder(row) ? 2 : 1);
 
@@ -77,7 +84,20 @@ const tools = {
   all: tool("open", "Expand all"),
   hide: tool("hide", "Hide File Explorer (⌃⌥⌘E)"),
 };
+const recent = make("details", {className:"recent", hidden:true}, make("summary", {textContent:"Recent files"}));
+const recentFiles = Array.from({length:5}, () => {
+  const button = make("button", {type:"button", hidden:true});
+  const label = document.createTextNode("");
+  button.append(label);
+  recent.append(button);
+  button.addEventListener("click", () => openFile(button.value, true));
+  return {button, label};
+});
 const noticeEl = make("div", {className: "notice", hidden: true});
+const filter = make("input", {type:"search", className:"filter", placeholder:"Filter expanded paths", spellcheck:false});
+filter.setAttribute("aria-label", "Filter expanded paths");
+const tagFilter = make("button",{type:"button",className:"tag-filter",hidden:true});
+tagFilter.addEventListener("click",()=>send({clearTag:true}));
 const renameInput = make("input", {className: "rename-input", spellcheck: false});
 const renameWrap = make("div", {className: "rename-wrap", hidden: true}, renameInput);
 const box = make("div", {className: "rows"}, renameWrap);
@@ -88,6 +108,9 @@ explorer.append(
   spriteTpl.content.firstElementChild,
   make("header", {}, titleEl, make("div", {className: "tools"}, ...Object.values(tools))),
   noticeEl,
+  filter,
+  tagFilter,
+  recent,
   list,
   ask,
   menu
@@ -96,7 +119,8 @@ explorer.append(
 // ---- Single source of UI state (mutated by inputs, read-only during renderFrame) ----
 
 const S = {
-  title: "",
+  title: "", pins:new Set(), details:{}, tag:"", remaining:0,
+  recent: [],
   rows: [],
   rowIndex: new Map(), // string row path → index in `S.rows` (O(1) lookups)
   openSet: new Set(),
@@ -145,10 +169,12 @@ function openFile(path, focusEditor) {
   send({open: path, focusEditor: Boolean(focusEditor), navSeq: localNavSeq});
 }
 function link(path) {
-  const from = S.current.split("/").slice(0, -1), to = path.replace(/\/$/, "").split("/");
+  const from = (S.docPath || S.current).split("/").slice(0, -1), to = path.replace(/\/$/, "").split("/");
   let same = 0;
   while (same < from.length && same < to.length - 1 && from[same] === to[same]) same++;
-  return "../".repeat(from.length - same) + to.slice(same).map(encodeURIComponent).join("/");
+  return "../".repeat(from.length - same) + to.slice(same).map(part =>
+    encodeURIComponent(part).replace(/[!'()*]/g, c => "%" + c.charCodeAt(0).toString(16).toUpperCase())
+  ).join("/");
 }
 const targets = (path) => (S.chosen.has(path) ? [...S.chosen] : [path]);
 
@@ -219,10 +245,12 @@ function createSlot() {
   const nameEl = document.createElement("span");
   const textNode = document.createTextNode("");
   nameEl.append(textNode);
-  el.append(chev, glyphSvg, nameEl);
+  const badge=document.createTextNode("");
+  const stats=make("small",{className:"counts",hidden:true},badge);
+  el.append(chev, glyphSvg, nameEl,stats);
   box.append(el);
   return {
-    el, glyphUse, textNode,
+    el, glyphUse, textNode,badge,stats,
     index: -1, y: -1, entry: null, depth: -1, glyph: "#g-file", cls: "row", text: "", hidden: true, draggable: true, path: "",
   };
 }
@@ -233,13 +261,14 @@ function ensurePool(needed) {
 
 function mark(bits) {
   dirty |= bits;
-  if (!rafId) rafId = requestAnimationFrame(renderFrame);
+  if (!rafId) rafId = window.requestAnimationFrame(renderFrame);
 }
 
 function computeRowClass(entry, folder, isOpen, isMd) {
   if (typeof entry !== "string") return "row note";
   const kind = folder ? (isOpen ? "folder open" : "folder") : (isMd ? "file md" : "file other");
   let cls = `row ${kind}`;
+  if (S.pins.has(entry)) cls += " pinned";
   if (entry === S.current) cls += " current";
   if (entry === S.cursor) cls += " cursor";
   if (S.chosen.has(entry)) cls += " chosen";
@@ -322,6 +351,18 @@ function renderFrame() {
   const neededPool = Math.max(16, Math.ceil(viewportH / ROW) + EXTRA * 2 + 4);
 
   if (mask & DIRTY_HEADER) {
+    tagFilter.hidden=!S.tag;
+    tagFilter.textContent=S.tag ? "#"+S.tag+"  ×" : "";
+    filter.placeholder=S.remaining ? "Indexing · "+S.remaining+" left" : "Filter paths, tags or excerpts";
+    recent.hidden = !S.recent.length;
+    for (let i=0; i<recentFiles.length; i++) {
+      const {button, label} = recentFiles[i];
+      const path = S.recent[i] ?? "";
+      if (button.value === path) continue;
+      button.hidden = !path;
+      button.value = button.title = path;
+      label.nodeValue = path;
+    }
     if (S.title !== lastTitle) { titleEl.textContent = S.title; lastTitle = S.title; }
     if (S.follow !== lastFollow) { tools.follow.classList.toggle("on", S.follow); lastFollow = S.follow; }
     const hasOpen = S.openSet.size > 0;
@@ -368,6 +409,12 @@ function renderFrame() {
       if (slot.text !== text) { slot.textNode.nodeValue = text; slot.text = text; }
       if (slot.draggable !== drag) { slot.el.draggable = drag; slot.draggable = drag; }
       if (slot.path !== pathVal) { slot.el.dataset.path = pathVal; slot.path = pathVal; }
+      const info=isStr && Object.hasOwn(S.details,entry) && S.details[entry];
+      const size=info && Number.isFinite(info.size) ? (info.size<1024 ? info.size+" B" : (info.size/1024).toFixed(1)+" KB") : "";
+      const progress=info?.tasks ? " · "+info.done+"/"+info.tasks+" ✓" : "";
+      const badge=Number.isInteger(info?.words) ? info.words+"w"+progress+" · "+size : size;
+      if (slot.badge.nodeValue!==badge) {slot.badge.nodeValue=badge;slot.stats.hidden=!badge;}
+      slot.el.title=info?.excerpt ? pathVal+"\n"+info.excerpt+"\n"+info.tags.map(t=>"#"+t).join(" ") : pathVal;
       slot.index = i;
       slot.entry = entry;
     }
@@ -378,6 +425,7 @@ function renderFrame() {
         slot.hidden = true;
         slot.index = -1;
         slot.entry = null;
+        slot.path = slot.el.dataset.path = "";
       }
     }
     renderedFirst = first;
@@ -418,19 +466,62 @@ function renderFrame() {
 
 // ---- Plugin data sync ----
 
+// Walk the ordered tree backwards to keep the ancestors of each literal
+// match. A filter change never triggers a filesystem listing.
+// Search keys are built lazily and retained only for this tree. The host
+// replaces a detail record when indexing finishes or a live note changes.
+let indexedRows, search=[];
+function filteredRows(rows, value) {
+  if (indexedRows!==rows) {indexedRows=rows;search=[];}
+  if (!value && !S.tag) return rows;
+  const needle = value.normalize().toLowerCase();
+  const matches = [];
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const path = rows[i];
+    if (typeof path !== "string") continue;
+    if (isFolder(path) && matches.at(-1)?.startsWith(path)) {matches.push(path);continue;}
+    const info=Object.hasOwn(S.details,path) && S.details[path];
+    if (S.tag && !info?.tags?.some(t=>t===S.tag || t.startsWith(S.tag+"/"))) continue;
+    let record=search[i];
+    if (!record || record.path!==path) record=search[i]={path,name:path.normalize().toLowerCase()};
+    if (!needle || record.name.includes(needle)) { matches.push(path);continue; }
+    if (!info) continue;
+    if (record.info!==info) {
+      record.info=info;
+      record.excerpt=info.excerpt?.normalize().toLowerCase();
+      record.tags=info.tags?.map(t=>"#"+t);
+    }
+    if (record.excerpt?.includes(needle) || record.tags?.some(t=>t.includes(needle))) matches.push(path);
+  }
+  return matches.reverse();
+}
+filter.addEventListener("input", () => {
+  cancelPreview();
+  list.scrollTop = 0;
+  S.scrollTarget = -1;
+  fresh();
+});
 function fresh() {
   const d = item.data;
   if (!d) return;
-  const rows = d.rows ?? [];
+  if (d.naming && (d.naming !== namedPathFromPlugin || d.namingSeq !== namedSeqFromPlugin)) filter.value = "";
+  S.pins=new Set(d.pins || []);
+  S.details=d.details || {};
+  S.tag=d.tag || "";
+  S.docPath=d.docPath || "";
+  S.remaining=d.remaining || 0;
+  const rows = filteredRows(d.rows ?? [],filter.value);
   const rowIndex = new Map();
   for (let i = 0; i < rows.length; i++) {
     if (typeof rows[i] === "string") rowIndex.set(rows[i], i);
   }
   S.title = d.title ?? "";
+  S.recent = d.recent ?? [];
   S.rows = rows;
   S.rowIndex = rowIndex;
   S.openSet = new Set(d.open ?? []);
   const serverNavSeq = typeof d.navSeq === "number" ? d.navSeq : 0;
+  localNavSeq = Math.max(localNavSeq, serverNavSeq);
   if (serverNavSeq >= localNavSeq || !localNavPath || !rowIndex.has(localNavPath)) {
     localNavPath = null;
     S.current = d.current ?? "";
@@ -496,8 +587,10 @@ function finish(keep) {
   if (!S.naming) return;
   const {path, value} = S.naming;
   const trimmed = value.trim();
-  const nextPath = keep && trimmed && trimmed !== split(path)[0]
-    ? parent(path) + trimmed + split(path)[1] + (isFolder(path) ? "/" : "")
+  const [base,ext]=split(path);
+  const suffix=ext && !trimmed.toLowerCase().endsWith(ext.toLowerCase()) ? ext : "";
+  const nextPath = keep && trimmed && trimmed !== base
+    ? parent(path) + trimmed + suffix + (isFolder(path) ? "/" : "")
     : path;
   S.naming = null;
   pendingSelect = nextPath;
@@ -537,7 +630,7 @@ function openMenu(choices, x, y) {
   menu.style.top = `${Math.max(4, Math.min(y - frame.top, frame.height - menu.offsetHeight - 4))}px`;
 }
 function closeMenu() { menu.hidden = true; }
-const copyText = (text) => navigator.clipboard?.writeText(text);
+
 
 function rowMenu(path, x, y) {
   if (path && !S.chosen.has(path)) {
@@ -558,10 +651,12 @@ function rowMenu(path, x, y) {
     folder !== null && ["New note", () => send({make: "note", in: folder})],
     folder !== null && ["New folder", () => send({make: "folder", in: folder})],
     path && ["-"],
+    path && [S.pins.has(path) ? "Unpin" : "Pin",()=>send({pin:path})],
+    folder && ["Open or create folder note",()=>send({folderNote:folder})],
     folder === null && ["Duplicate", () => send({copy: path})],
     path && [folder === null ? "Move file to…" : "Move folder to…", () => send({pick: [path]})],
-    path && ["Copy path", () => copyText(path.replace(/\/$/, ""))],
-    folder && ["Open in Finder", () => send({finder: folder})],
+    path && ["Copy path", () => send({copyPath:path})],
+    path && ["Open in Finder", () => send({finder: path})],
     path && ["-"],
     path && ["Rename…", () => rename(path)],
     path && ["Delete", () => remove([path])],
@@ -582,7 +677,7 @@ function remove(paths) {
 
 // ---- Header actions ----
 
-tools.note.addEventListener("click", () => send({make: "note", in: ""}));
+tools.note.addEventListener("click", () => send({make: "note"}));
 tools.folder.addEventListener("click", () => send({make: "folder", in: ""}));
 tools.follow.addEventListener("click", () => send({follow: !S.follow}));
 tools.all.addEventListener("click", () => send({all: !S.openSet.size}));
@@ -658,8 +753,12 @@ list.addEventListener("dblclick", (e) => {
 list.addEventListener("contextmenu", (e) => { e.preventDefault(); rowMenu(pathAt(e), e.clientX, e.clientY); });
 explorer.addEventListener("click", (e) => { if (!menu.contains(e.target)) closeMenu(); });
 
-const folderAt = (e) => { const path = pathAt(e); return path === null ? "" : isFolder(path) ? path : parent(path); };
-const fits = (to) => dragged.length > 0 && dragged.some((path) => parent(path) !== to) && !dragged.some((path) => isFolder(path) && to.startsWith(path));
+const folderAt = e => {
+  const path = pathAt(e);
+  if (!path) return e.target.closest?.(".row") ? null : "";
+  return isFolder(path) ? path : parent(path);
+};
+const fits = (to) => to !== null && dragged.length > 0 && dragged.some((path) => parent(path) !== to) && !dragged.some((path) => isFolder(path) && to.startsWith(path));
 function setDrop(to) {
   if (to === S.dropAt) return;
   S.dropAt = to;
@@ -694,7 +793,11 @@ list.addEventListener("dragend", () => { dragged = []; setDrop(null); });
 
 document.addEventListener("keydown", (e) => {
   if (S.naming) return;
-  if (e.target?.closest?.("input, textarea")) return;
+  if (!menu.hidden) {
+    if (e.key === "Escape") { closeMenu(); e.preventDefault(); }
+    return;
+  }
+  if (e.target?.closest?.("input, textarea, summary")) return;
   if (!ask.hidden && e.key !== "Escape") return;
   if (e.key === "Enter" && e.target?.closest?.("button")) return;
 
@@ -750,9 +853,12 @@ document.addEventListener("keydown", (e) => {
 });
 
 list.addEventListener("scroll", () => mark(DIRTY_VIEWPORT), {passive: true});
-addEventListener("resize", () => mark(DIRTY_VIEWPORT), {passive: true});
-if (typeof ResizeObserver === "function") {
-  new ResizeObserver(() => mark(DIRTY_VIEWPORT)).observe(list);
+window.addEventListener("resize", () => mark(DIRTY_VIEWPORT), {passive: true});
+if (typeof window.ResizeObserver === "function") {
+  new window.ResizeObserver(() => mark(DIRTY_VIEWPORT)).observe(list);
 }
 item.addEventListener("mardodata", fresh);
 fresh();
+
+return {list, tools, box, menu, ask, pool, filter, tagFilter, renameInput, link, linkLabel, previewFile, rowMenu, S, recentFiles};
+}
